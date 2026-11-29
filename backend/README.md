@@ -1,6 +1,6 @@
 # Moteur comptable · back
 
-Spring Boot 4 (Java 21). Un événement métier + une recette + un mapping = une écriture équilibrée.
+Spring Boot 4 (Java 21). Modèle du lead (tables `mc_*`) : un événement + sa version active à la date comptable = une écriture équilibrée par définition. Tables expliquées : `docs/tables.puml` et la page `tables.html` du front.
 
 - Code : `src/main/java/com/dmplus/moteurcomptable/` rangé par fonctionnalité (`parametrage`, `ecriture`, `shared`).
 - Documentation : `docs/` (schéma des tables, chaque colonne expliquée, paramétrage et fonctionnalités, critères d'acceptation, grille de retours Excel).

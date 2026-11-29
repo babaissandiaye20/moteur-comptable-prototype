@@ -1,204 +1,180 @@
 package com.dmplus.moteurcomptable.ecriture.service;
 
+import com.dmplus.moteurcomptable.ecriture.dto.DemandeGenerationDto;
 import com.dmplus.moteurcomptable.ecriture.dto.EcritureDto;
-import com.dmplus.moteurcomptable.ecriture.dto.EvenementEntrantDto;
-import com.dmplus.moteurcomptable.ecriture.dto.ResultatTraitementDto;
-import com.dmplus.moteurcomptable.parametrage.entity.Compte;
-import com.dmplus.moteurcomptable.ecriture.entity.Ecriture;
-import com.dmplus.moteurcomptable.ecriture.entity.EcritureLigne;
+import com.dmplus.moteurcomptable.ecriture.entity.EcritureComptable;
+import com.dmplus.moteurcomptable.ecriture.entity.MouvementComptable;
+import com.dmplus.moteurcomptable.ecriture.repository.EcritureComptableRepository;
+import com.dmplus.moteurcomptable.parametrage.entity.DefinitionEcriture;
+import com.dmplus.moteurcomptable.parametrage.entity.DefinitionMouvement;
 import com.dmplus.moteurcomptable.parametrage.entity.Evenement;
-import com.dmplus.moteurcomptable.ecriture.entity.EvenementRecu;
-import com.dmplus.moteurcomptable.ecriture.entity.JournalCompteur;
-import com.dmplus.moteurcomptable.parametrage.entity.Mapping;
-import com.dmplus.moteurcomptable.parametrage.entity.Recette;
-import com.dmplus.moteurcomptable.parametrage.entity.StatutRecette;
-import com.dmplus.moteurcomptable.shared.exception.MoteurException;
-import com.dmplus.moteurcomptable.parametrage.repository.CompteRepository;
-import com.dmplus.moteurcomptable.ecriture.repository.EcritureRepository;
-import com.dmplus.moteurcomptable.ecriture.repository.EvenementRecuRepository;
+import com.dmplus.moteurcomptable.parametrage.entity.EvenementVersion;
+import com.dmplus.moteurcomptable.parametrage.entity.SourceValeur;
+import com.dmplus.moteurcomptable.parametrage.entity.StatutReferentiel;
+import com.dmplus.moteurcomptable.parametrage.entity.StatutVersion;
 import com.dmplus.moteurcomptable.parametrage.repository.EvenementRepository;
-import com.dmplus.moteurcomptable.ecriture.repository.JournalCompteurRepository;
-import com.dmplus.moteurcomptable.parametrage.repository.MappingRepository;
-import com.dmplus.moteurcomptable.parametrage.repository.RecetteRepository;
+import com.dmplus.moteurcomptable.parametrage.repository.EvenementVersionRepository;
+import com.dmplus.moteurcomptable.parametrage.repository.SourceValeurRepository;
+import com.dmplus.moteurcomptable.shared.entity.Sens;
+import com.dmplus.moteurcomptable.shared.exception.MoteurException;
+import com.dmplus.moteurcomptable.shared.service.Formule;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
-import java.util.Comparator;
-import java.util.HexFormat;
+import java.math.RoundingMode;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.TreeMap;
+import java.util.UUID;
 
 /**
- * La génération des écritures : un événement reçu + la recette publiée + le mapping = une écriture équilibrée.
- * Tout se passe dans une transaction : l'écriture est enregistrée entière, ou pas du tout.
+ * La génération, comme dans la maquette du lead : le moteur prend la version ACTIVE à la date comptable,
+ * produit une écriture par définition, applique les formules et refuse tout déséquilibre.
+ * Tout se fait dans une transaction : toutes les écritures de l'événement sont enregistrées, ou aucune.
  */
 @Service
 @Transactional
 public class EcritureService {
 
-    private final EvenementRecuRepository recus;
     private final EvenementRepository evenements;
-    private final RecetteRepository recettes;
-    private final MappingRepository mappings;
-    private final CompteRepository comptes;
-    private final EcritureRepository ecritures;
-    private final JournalCompteurRepository compteurs;
+    private final EvenementVersionRepository versions;
+    private final SourceValeurRepository sources;
+    private final EcritureComptableRepository ecritures;
 
-    public EcritureService(EvenementRecuRepository recus, EvenementRepository evenements,
-                           RecetteRepository recettes, MappingRepository mappings, CompteRepository comptes,
-                           EcritureRepository ecritures, JournalCompteurRepository compteurs) {
-        this.recus = recus;
+    public EcritureService(EvenementRepository evenements, EvenementVersionRepository versions,
+                           SourceValeurRepository sources, EcritureComptableRepository ecritures) {
         this.evenements = evenements;
-        this.recettes = recettes;
-        this.mappings = mappings;
-        this.comptes = comptes;
+        this.versions = versions;
+        this.sources = sources;
         this.ecritures = ecritures;
-        this.compteurs = compteurs;
     }
 
-    public ResultatTraitementDto traiter(EvenementEntrantDto e) {
-        verifierChamps(e);
-        String classe = normaliser(e.classeActif());
-        String categorie = normaliser(e.categorie());
-        String contenu = contenuCanonique(e, classe, categorie);
-        String hash = sha256(contenu);
-
-        // 1. Idempotence : le même événement reçu deux fois ne crée qu'une écriture.
-        var dejaRecu = recus.findBySourceAndEventId(e.source(), e.eventId());
-        if (dejaRecu.isPresent()) {
-            if (!dejaRecu.get().getHash().equals(hash)) {
-                throw new MoteurException("COLLISION_IDENTIFIANT",
-                        "L'événement " + e.eventId() + " a déjà été reçu avec un contenu différent : rien n'est écrasé");
-            }
-            Ecriture existante = ecritures.findByEvenementRecuId(dejaRecu.get().getId()).orElseThrow();
-            return new ResultatTraitementDto("DOUBLON",
-                    "Événement déjà reçu : aucune nouvelle écriture", EcritureDto.de(existante));
+    public List<EcritureDto> generer(DemandeGenerationDto d) {
+        if (d == null || d.codeEvenement() == null || d.codeEvenement().isBlank()) {
+            throw new MoteurException("CHAMP_REQUIS", "Indiquez l'événement");
         }
+        if (d.dateComptable() == null) {
+            throw new MoteurException("CHAMP_REQUIS", "La date comptable est obligatoire");
+        }
+        Evenement e = evenements.findByCode(d.codeEvenement().trim().toUpperCase())
+                .orElseThrow(() -> new MoteurException("EVENEMENT_INCONNU", "L'événement « " + d.codeEvenement() + " » n'est pas paramétré"));
+        if (e.getStatut() != StatutReferentiel.ACTIF) {
+            throw new MoteurException("EVENEMENT_INACTIF", "L'événement " + e.getCode() + " est inactif");
+        }
+        EvenementVersion v = versions.findByIdEvenementAndStatut(e.getId(), StatutVersion.ACTIF).stream()
+                .filter(x -> x.couvre(d.dateComptable()))
+                .findFirst()
+                .orElseThrow(() -> new MoteurException("VERSION_INTROUVABLE",
+                        "Aucune version active pour " + e.getCode() + " au " + d.dateComptable()));
+        Map<String, BigDecimal> montants = new HashMap<>();
+        if (d.montants() != null) {
+            d.montants().forEach((k, val) -> montants.put(k.trim().toUpperCase(), val));
+        }
+        String auteur = d.utilisateur() == null || d.utilisateur().isBlank() ? "systeme" : d.utilisateur().trim();
 
-        // 2. L'événement doit être paramétré, avec une recette publiée en vigueur à sa date.
-        Evenement evenement = evenements.findById(e.evenement())
-                .orElseThrow(() -> new MoteurException("EVENEMENT_INCONNU",
-                        "L'événement « " + e.evenement() + " » n'est pas paramétré"));
-        Recette recette = recettes
-                .findFirstByEvenementCodeAndStatutAndDateEffetLessThanEqualOrderByVersionDesc(
-                        evenement.getCode(), StatutRecette.PUBLIEE, e.dateValeur())
-                .orElseThrow(() -> new MoteurException("RECETTE_INTROUVABLE",
-                        "Aucune règle d'événement publiée pour " + evenement.getCode() + " au " + e.dateValeur()));
-
-        // 3. Le moteur pur : recette + montants + mapping → lignes équilibrées.
-        List<LigneRecette> lignesRecette = recette.getLignes().stream()
-                .map(l -> new LigneRecette(l.getOrdre(), l.getRubriqueCode(), l.getSens(),
-                        l.getMontantSource(), l.isIgnorerSiZero()))
-                .toList();
-        List<LigneProposee> lignes = GenerateurEcriture.generer(lignesRecette, e.montants(),
-                rubrique -> resoudreCompte(rubrique, classe, categorie));
-
-        // 4. On enregistre l'événement reçu, puis l'écriture avec ses lignes (compte recopié).
-        EvenementRecu recu = recus.save(new EvenementRecu(e.source(), e.eventId(), evenement.getCode(), contenu, hash));
-        Ecriture ecriture = new Ecriture(recu.getId(), evenement.getCode(), recette.getId(), recette.getVersion(),
-                evenement.getJournalCode(), e.dateValeur(), e.dateReglement(),
-                e.libelle() == null || e.libelle().isBlank() ? evenement.getLibelle() : e.libelle(),
-                e.utilisateur() == null || e.utilisateur().isBlank() ? e.source() : e.utilisateur());
-        String devise = e.devise() == null || e.devise().isBlank() ? "XOF" : e.devise();
-        lignes.forEach(l -> ecriture.ajouterLigne(new EcritureLigne(l.ordre(), l.rubrique(), l.compte(),
-                l.sens(), l.montant(), devise, e.referenceTitre())));
-        return new ResultatTraitementDto("TRAITE", "Écriture générée", EcritureDto.de(ecritures.save(ecriture)));
+        // On prépare tout avant d'enregistrer : une seule définition fausse et rien n'est écrit.
+        List<EcritureComptable> preparees = new ArrayList<>();
+        for (DefinitionEcriture def : v.getDefinitions()) {
+            if (def.getStatut() != StatutReferentiel.ACTIF) {
+                continue;
+            }
+            BigDecimal montantSource = null;
+            List<MouvementComptable> lignes = new ArrayList<>();
+            for (DefinitionMouvement m : def.getMouvements()) {
+                SourceValeur s = sources.findById(m.getIdSourceValeur()).orElseThrow();
+                BigDecimal base = montants.get(s.getCode());
+                if (base == null) {
+                    throw new MoteurException("MONTANT_MANQUANT", "Montant « " + s.getLibelle() + " » (" + s.getCode() + ") manquant");
+                }
+                if (base.signum() <= 0) {
+                    throw new MoteurException("MONTANT_INVALIDE", "Le montant « " + s.getLibelle() + " » doit être supérieur à zéro");
+                }
+                if (montantSource == null) {
+                    montantSource = base; // montant de la source de la première ligne, comme la maquette
+                }
+                BigDecimal montant = base.multiply(Formule.coefficient(m.getFormule())).setScale(2, RoundingMode.HALF_UP);
+                lignes.add(new MouvementComptable(m.getId(), m.getNumeroLigne(), m.getCompteGeneral(), m.getSens(),
+                        montant, m.getCodeDevise()));
+            }
+            EcritureComptable ec = new EcritureComptable("PROV-" + UUID.randomUUID(), v.getId(), def.getId(),
+                    texte(d.applicationSource()), texte(d.referenceOperationSource()), d.dateComptable(), d.dateValeur(),
+                    texte(d.libelle()) == null ? def.getLibelle() : d.libelle().trim(),
+                    montantSource, lignes.getFirst().getCodeDevise(), auteur);
+            lignes.forEach(ec::ajouter);
+            if (!ec.equilibree()) {
+                throw new MoteurException("ECRITURE_DESEQUILIBREE",
+                        "« " + def.getLibelle() + " » non équilibrée " + ec.ecartsParDevise() + " : génération refusée");
+            }
+            preparees.add(ec);
+        }
+        if (preparees.isEmpty()) {
+            throw new MoteurException("AUCUNE_DEFINITION", "La version " + v.getNumeroVersion() + " n'a aucune écriture active");
+        }
+        List<EcritureDto> resultat = new ArrayList<>();
+        for (EcritureComptable ec : preparees) {
+            ecritures.saveAndFlush(ec);
+            ec.attribuerReference("EC-%d-%05d".formatted(ec.getDateComptable().getYear(), ec.getId()));
+            resultat.add(dto(ec));
+        }
+        return resultat;
     }
 
-    /** Validation par un deuxième utilisateur. Le numéro est attribué ici, sans trou, par journal et exercice. */
     public EcritureDto valider(Long id, String utilisateur) {
-        Ecriture ecriture = trouver(id);
-        ecriture.verifierValidable(utilisateur);
-        var cle = new JournalCompteur.Cle(ecriture.getJournalCode(), ecriture.getExercice());
-        JournalCompteur compteur = compteurs.verrouiller(cle)
-                .orElseGet(() -> compteurs.save(new JournalCompteur(cle.journalCode(), cle.exercice())));
-        String numero = "%s-%d-%04d".formatted(cle.journalCode(), cle.exercice(), compteur.suivant());
-        ecriture.valider(utilisateur, numero);
-        return EcritureDto.de(ecriture);
+        EcritureComptable ec = trouver(id);
+        ec.valider(utilisateur(utilisateur));
+        return dto(ec);
     }
 
     public EcritureDto annuler(Long id, String utilisateur) {
-        Ecriture ecriture = trouver(id);
-        if (utilisateur == null || utilisateur.isBlank()) {
-            throw new MoteurException("UTILISATEUR_REQUIS", "Indiquez qui annule l'écriture");
-        }
-        ecriture.annuler(utilisateur.trim());
-        return EcritureDto.de(ecriture);
+        utilisateur(utilisateur);
+        EcritureComptable ec = trouver(id);
+        ec.annuler();
+        return dto(ec);
     }
 
     @Transactional(readOnly = true)
     public List<EcritureDto> lister() {
-        return ecritures.findAllByOrderByIdDesc().stream().map(EcritureDto::de).toList();
+        return ecritures.findAllByOrderByIdDesc().stream().map(this::dto).toList();
     }
 
     @Transactional(readOnly = true)
     public EcritureDto detail(Long id) {
-        return EcritureDto.de(trouver(id));
+        return dto(trouver(id));
     }
 
-    /** Le « répertoire » : la ligne de mapping la plus précise pour rubrique + classe + catégorie. */
-    String resoudreCompte(String rubrique, String classe, String categorie) {
-        Mapping meilleur = mappings.findByRubriqueCode(rubrique).stream()
-                .filter(m -> m.score(classe, categorie) >= 0)
-                .max(Comparator.comparingInt(m -> m.score(classe, categorie)))
-                .orElseThrow(() -> new MoteurException("MAPPING_MANQUANT",
-                        "Aucun compte pour la rubrique " + rubrique + " / " + classe + " / " + categorie
-                                + " : ajoutez cette ligne au mapping"));
-        Compte compte = comptes.findById(meilleur.getCompteCode())
-                .orElseThrow(() -> new MoteurException("COMPTE_INCONNU", "Le compte " + meilleur.getCompteCode() + " n'existe pas"));
-        if (!compte.isActif()) {
-            throw new MoteurException("COMPTE_INACTIF", "Le compte " + compte.getCode() + " est fermé");
+    private EcritureDto dto(EcritureComptable ec) {
+        EvenementVersion v = versions.findById(ec.getIdEvenementVersion()).orElse(null);
+        Evenement e = v == null ? null : evenements.findById(v.getIdEvenement()).orElse(null);
+        String libDef = v == null ? null : v.getDefinitions().stream()
+                .filter(x -> x.getId().equals(ec.getIdDefinitionEcriture()))
+                .map(DefinitionEcriture::getLibelle).findFirst().orElse(null);
+        BigDecimal debit = ec.getMouvements().stream().map(MouvementComptable::getMontantDebit).reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal credit = ec.getMouvements().stream().map(MouvementComptable::getMontantCredit).reduce(BigDecimal.ZERO, BigDecimal::add);
+        return new EcritureDto(ec.getId(), ec.getReference(), e == null ? null : e.getCode(), e == null ? null : e.getLibelle(),
+                ec.getIdEvenementVersion(), v == null ? 0 : v.getNumeroVersion(), ec.getIdDefinitionEcriture(), libDef,
+                ec.getApplicationSource(), ec.getReferenceOperationSource(), ec.getDateComptable(), ec.getDateValeur(),
+                ec.getLibelle(), ec.getMontantSource(), ec.getCodeDevise(), ec.getStatut().name(),
+                ec.getCreePar(), ec.getDateCreation(), ec.getValidePar(), ec.getDateValidation(),
+                debit, credit, ec.ecartsParDevise(), ec.equilibree(),
+                ec.getMouvements().stream().map(m -> new EcritureDto.MouvementDto(m.getNumeroLigne(), m.getCompteGeneral(),
+                        m.getSens().name(), m.getSens() == Sens.D ? m.getMontantDebit() : null,
+                        m.getSens() == Sens.C ? m.getMontantCredit() : null, m.getCodeDevise())).toList());
+    }
+
+    private EcritureComptable trouver(Long id) {
+        return ecritures.findById(id).orElseThrow(() -> new MoteurException("ECRITURE_INCONNUE", "Écriture " + id + " introuvable"));
+    }
+
+    private static String utilisateur(String u) {
+        if (u == null || u.isBlank()) {
+            throw new MoteurException("UTILISATEUR_REQUIS", "Indiquez qui fait l'action");
         }
-        return compte.getCode();
+        return u.trim();
     }
 
-    private Ecriture trouver(Long id) {
-        return ecritures.findById(id)
-                .orElseThrow(() -> new MoteurException("ECRITURE_INCONNUE", "Écriture " + id + " introuvable"));
+    private static String texte(String v) {
+        return v == null || v.isBlank() ? null : v.trim();
     }
-
-    private static void verifierChamps(EvenementEntrantDto e) {
-        if (e == null || blanc(e.source()) || blanc(e.eventId()) || blanc(e.evenement())) {
-            throw new MoteurException("CHAMP_REQUIS", "source, eventId et evenement sont obligatoires");
-        }
-        if (e.dateValeur() == null) {
-            throw new MoteurException("CHAMP_REQUIS", "La date de valeur est obligatoire");
-        }
-        if (e.montants() == null || e.montants().isEmpty()) {
-            throw new MoteurException("CHAMP_REQUIS", "L'événement ne contient aucun montant");
-        }
-    }
-
-    /** Texte stable de l'événement, pour comparer deux réceptions (même contenu = même empreinte). */
-    private static String contenuCanonique(EvenementEntrantDto e, String classe, String categorie) {
-        Map<String, String> m = new TreeMap<>();
-        e.montants().forEach((k, v) -> m.put(k, v == null ? "null" : v.stripTrailingZeros().toPlainString()));
-        return "source=" + e.source() + "|eventId=" + e.eventId() + "|evenement=" + e.evenement()
-                + "|dateValeur=" + e.dateValeur() + "|dateReglement=" + e.dateReglement()
-                + "|classe=" + classe + "|categorie=" + categorie + "|titre=" + e.referenceTitre()
-                + "|devise=" + e.devise() + "|montants=" + m;
-    }
-
-    private static String sha256(String texte) {
-        try {
-            byte[] h = MessageDigest.getInstance("SHA-256").digest(texte.getBytes(StandardCharsets.UTF_8));
-            return HexFormat.of().formatHex(h);
-        } catch (NoSuchAlgorithmException ex) {
-            throw new IllegalStateException(ex);
-        }
-    }
-
-    private static String normaliser(String v) {
-        return blanc(v) ? Mapping.TOUS : v.trim().toUpperCase();
-    }
-
-    private static boolean blanc(String v) {
-        return v == null || v.isBlank();
-    }
-
 }

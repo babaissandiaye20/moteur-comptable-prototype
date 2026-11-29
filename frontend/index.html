@@ -16,8 +16,8 @@
   <div class="role" role="group" aria-label="Agir en tant que">
     <span>Vous agissez en tant que</span>
     <select id="role" aria-label="Rôle">
-      <option value="gestionnaire">Gestionnaire · crée les écritures</option>
-      <option value="comptable">Comptable · valide les écritures</option>
+      <option value="gestionnaire">Gestionnaire · saisit le paramétrage</option>
+      <option value="comptable">Comptable · vérifie et valide</option>
     </select>
   </div>
   <a class="lien-retours" href="tables.html">Les tables expliquées</a>
@@ -27,17 +27,14 @@
   <aside class="plan" aria-label="Plan">
     <button class="etape actif" data-etape="parametrage"><span class="num">1</span>Paramétrer</button>
     <ol class="sous-plan" id="sous-plan">
-      <li><button data-param="operations" class="actif">Opérations <em id="n-operations">0</em></button></li>
-      <li><button data-param="journaux">Journaux <em id="n-journaux">0</em></button></li>
-      <li><button data-param="evenements">Événements <em id="n-evenements">0</em></button></li>
-      <li><button data-param="rubriques">Rubriques <em id="n-rubriques">0</em></button></li>
-      <li><button data-param="comptes">Comptes <em id="n-comptes">0</em></button></li>
-      <li><button data-param="mappings">Mapping <em id="n-mappings">0</em></button></li>
-      <li><button data-param="recettes">Règles d'événement <em id="n-recettes">0</em></button></li>
+      <li><button data-param="types" class="actif">Types d'événements <em id="n-types">0</em></button></li>
+      <li><button data-param="evenements">Événements et sources <em id="n-evenements">0</em></button></li>
+      <li><button data-param="versions">Versions et écritures <em id="n-versions">0</em></button></li>
     </ol>
-    <button class="etape" data-etape="generer"><span class="num">2</span>Générer une écriture</button>
-    <button class="etape" data-etape="ecritures"><span class="num">3</span>Valider les écritures</button>
-    <button class="etape" data-etape="retours"><span class="num">4</span>Donner vos retours</button>
+    <button class="etape" data-etape="generer"><span class="num">2</span>Générer des écritures</button>
+    <button class="etape" data-etape="ecritures"><span class="num">3</span>Écritures comptables</button>
+    <button class="etape" data-etape="mouvements"><span class="num">4</span>Mouvements comptables</button>
+    <button class="etape" data-etape="retours"><span class="num">5</span>Donner vos retours</button>
   </aside>
 
   <main>
@@ -46,146 +43,114 @@
 
     <!-- =================== 1. PARAMÉTRER =================== -->
     <section id="parametrage" class="panneau">
-      <div class="bloc" data-bloc="operations">
-        <h1>Opérations</h1>
-        <p class="phrase">La famille d'une action : achat, vente, encaissement. Chaque événement appartient à une seule opération.</p>
-        <form id="f-operations" class="ajout">
-          <label>Code<input name="code" placeholder="VENTE" required></label>
-          <label class="large">Libellé<input name="libelle" placeholder="Vente de titres"></label>
+      <div class="bloc" data-bloc="types">
+        <h1>Types d'événements</h1>
+        <p class="phrase">La famille des événements : opérations du FMI, immobilisations, trésorerie, paiements. Chaque événement appartient à un seul type.</p>
+        <form id="f-types" class="ajout">
+          <label>Code<input name="code" placeholder="FMI" required maxlength="40"></label>
+          <label class="large">Libellé<input name="libelle" placeholder="Opérations du FMI" required></label>
+          <label class="large">Description<input name="description" placeholder="facultatif"></label>
           <button>Ajouter</button>
         </form>
-        <table><thead><tr><th>Code</th><th>Libellé</th><th>Créée par</th><th></th></tr></thead><tbody id="t-operations"></tbody></table>
-      </div>
-
-      <div class="bloc" data-bloc="journaux" hidden>
-        <h1>Journaux</h1>
-        <p class="phrase">Le classeur qui regroupe les écritures de même nature. Les écritures y sont numérotées sans trou : PLA-2026-0001, PLA-2026-0002…</p>
-        <form id="f-journaux" class="ajout">
-          <label>Code<input name="code" placeholder="BQ" required></label>
-          <label class="large">Libellé<input name="libelle" placeholder="Banque"></label>
-          <label>Code dans votre logiciel comptable<input name="codeExterne" placeholder="facultatif"></label>
-          <button>Ajouter</button>
-        </form>
-        <table><thead><tr><th>Code</th><th>Libellé</th><th>Code externe</th><th></th></tr></thead><tbody id="t-journaux"></tbody></table>
+        <table><thead><tr><th>Code</th><th>Libellé</th><th>Événements</th><th>Statut</th><th></th></tr></thead><tbody id="t-types"></tbody></table>
       </div>
 
       <div class="bloc" data-bloc="evenements" hidden>
-        <h1>Événements</h1>
-        <p class="phrase">Le fait précis que l'application envoie : achat d'une obligation, coupon encaissé. Il a une seule opération et va dans un seul journal.</p>
+        <h1>Événements et sources de valeur</h1>
+        <p class="phrase">L'événement est le fait précis que l'application envoie : décaissement d'un tirage, intérêts. Ses sources de valeur sont les montants qu'il fournit ; chaque ligne d'écriture en prendra un.</p>
         <form id="f-evenements" class="ajout">
-          <label>Code<input name="code" placeholder="ACQ_DAT" required></label>
-          <label class="large">Libellé<input name="libelle" placeholder="Placement en dépôt à terme"></label>
-          <label>Opération<select name="operationCode" data-liste="operations" required></select></label>
-          <label>Journal<select name="journalCode" data-liste="journaux" required></select></label>
+          <label>Type<select name="idTypeEvenement" data-liste="types" required></select></label>
+          <label>Code<input name="code" placeholder="DEC_TIR" required maxlength="60"></label>
+          <label class="large">Libellé<input name="libelle" placeholder="Décaissement d'un tirage" required></label>
           <button>Ajouter</button>
         </form>
-        <table><thead><tr><th>Code</th><th>Libellé</th><th>Opération</th><th>Journal</th><th></th></tr></thead><tbody id="t-evenements"></tbody></table>
+        <table><thead><tr><th>Code</th><th>Libellé</th><th>Type</th><th>Sources</th><th>Statut</th><th></th></tr></thead><tbody id="t-evenements"></tbody></table>
+
+        <div class="sources" id="zone-sources">
+          <h2>Sources de valeur de <span id="s-evenement">l'événement</span></h2>
+          <p class="aide">Le code est le nom que l'application source envoie avec le montant (ex. TIRAGE). Le libellé est ce que voit le comptable.</p>
+          <form id="f-sources" class="ajout">
+            <label>Événement<select name="idEvenement" id="s-choix" data-liste="evenements" required></select></label>
+            <label>Code<input name="code" placeholder="TIRAGE" required maxlength="80"></label>
+            <label class="large">Libellé<input name="libelle" placeholder="Montant du tirage" required></label>
+            <button>Ajouter la source</button>
+          </form>
+          <table><thead><tr><th>Code</th><th>Libellé</th><th>Statut</th><th></th></tr></thead><tbody id="t-sources"></tbody></table>
+        </div>
       </div>
 
-      <div class="bloc" data-bloc="rubriques" hidden>
-        <h1>Rubriques</h1>
-        <p class="phrase">Le nom d'une ligne d'écriture. Sa nature dit ce qu'elle représente : ce que l'on possède, dépense, doit ou gagne.</p>
-        <form id="f-rubriques" class="ajout">
-          <label>Code<input name="code" placeholder="R09" required></label>
-          <label class="large">Libellé<input name="libelle" placeholder="Dette de règlement"></label>
-          <label>Nature
-            <select name="nature" required>
-              <option value="ACTIF">Actif · ce que l'on possède</option>
-              <option value="CHARGE">Charge · ce que l'on dépense</option>
-              <option value="PASSIF">Passif · ce que l'on doit</option>
-              <option value="PRODUIT">Produit · ce que l'on gagne</option>
-            </select>
-          </label>
-          <button>Ajouter</button>
-        </form>
-        <table><thead><tr><th>Code</th><th>Libellé</th><th>Nature</th><th></th></tr></thead><tbody id="t-rubriques"></tbody></table>
-      </div>
-
-      <div class="bloc" data-bloc="comptes" hidden>
-        <h1>Comptes</h1>
-        <p class="phrase">Les numéros du plan de comptes de la compagnie. Chaque compte regroupe les lignes d'un même type.</p>
-        <form id="f-comptes" class="ajout">
-          <label>Numéro<input name="code" placeholder="2756" required inputmode="numeric"></label>
-          <label class="large">Libellé<input name="libelle" placeholder="Actions"></label>
-          <button>Ajouter</button>
-        </form>
-        <table><thead><tr><th>Numéro</th><th>Libellé</th><th>Créé par</th><th></th></tr></thead><tbody id="t-comptes"></tbody></table>
-      </div>
-
-      <div class="bloc" data-bloc="mappings" hidden>
-        <h1>Mapping</h1>
-        <p class="phrase">Dans quel compte va chaque rubrique, selon le type de titre. Un champ vide veut dire « tous ». Le moteur prend la ligne la plus précise.</p>
-        <form id="f-mappings" class="ajout">
-          <label>Rubrique<select name="rubriqueCode" data-liste="rubriques" required></select></label>
-          <label>Classe d'actifs<input name="classeActif" placeholder="toutes"></label>
-          <label>Catégorie<input name="categorie" placeholder="toutes"></label>
-          <label>Compte<select name="compteCode" data-liste="comptes" required></select></label>
-          <button>Ajouter</button>
-        </form>
-        <table><thead><tr><th>Rubrique</th><th>Classe</th><th>Catégorie</th><th>Compte</th><th></th></tr></thead><tbody id="t-mappings"></tbody></table>
-      </div>
-
-      <div class="bloc" data-bloc="recettes" hidden>
-        <h1>Règles d'événement</h1>
-        <p class="phrase">Pour un événement : les lignes à écrire, leur côté et le montant à prendre. Une règle publiée ne change plus : pour la modifier, enregistrez une nouvelle version. Les écritures déjà créées gardent la leur.</p>
-        <form id="f-recettes" class="recette-saisie">
-          <div class="ajout">
-            <label class="large">Événement<select name="evenementCode" data-liste="evenements" required></select></label>
-            <label>Valable à partir du<input type="date" name="dateEffet"></label>
-          </div>
-          <table class="saisie">
-            <thead><tr><th>Rubrique</th><th>Côté</th><th>Montant reçu à utiliser</th><th>Facultative</th><th></th></tr></thead>
-            <tbody id="lignes-recette"></tbody>
-          </table>
-          <p id="apercu-recette" class="controle" aria-live="polite"></p>
-          <div class="pied">
-            <button type="button" id="ajouter-ligne" class="secondaire">Ajouter une ligne</button>
-            <label class="case"><input type="checkbox" name="publier" checked> Publier tout de suite</label>
-            <button>Enregistrer la règle</button>
-          </div>
-        </form>
-        <div id="t-recettes"></div>
+      <div class="bloc" data-bloc="versions" hidden>
+        <h1>Versions et écritures</h1>
+        <p class="phrase">Pour chaque événement, des versions datées. Une version décrit les écritures à produire et leurs mouvements, puis suit le circuit : brouillon, transmise, vérifiée, active. Une seule version est active à une date donnée.</p>
+        <div class="ajout filtres">
+          <label>Type d'événement<select id="v-type"></select></label>
+        </div>
+        <div class="reglage">
+          <nav class="liste-evenements" id="v-evenements" aria-label="Événements"></nav>
+          <div id="v-contenu"></div>
+        </div>
       </div>
     </section>
 
     <!-- =================== 2. GÉNÉRER =================== -->
     <section id="generer" class="panneau" hidden>
-      <h1>Générer une écriture</h1>
-      <p class="phrase">Vous jouez l'application qui envoie l'événement. La pièce se remplit pendant que vous saisissez ; le moteur la confirme à l'envoi.</p>
+      <h1>Générer des écritures</h1>
+      <p class="phrase">Vous jouez l'application qui envoie l'événement. Le moteur prend la version active à la date comptable et produit une écriture par définition. L'aperçu se remplit pendant la saisie.</p>
       <div class="generer">
         <form id="f-generer" class="formulaire">
-          <label>Événement<select name="evenement" id="g-evenement" required></select></label>
+          <label>Événement<select name="codeEvenement" id="g-evenement" required></select></label>
           <div class="paire">
-            <label>Classe d'actifs<input name="classeActif" id="g-classe" value="OBLIGATION"></label>
-            <label>Catégorie<input name="categorie" id="g-categorie" value="ETAT"></label>
+            <label>Date comptable<input type="date" name="dateComptable" id="g-date" required></label>
+            <label>Date de valeur<input type="date" name="dateValeur"></label>
           </div>
-          <div class="paire">
-            <label>Date de l'opération<input type="date" name="dateValeur" id="g-date" required></label>
-            <label>Titre concerné<input name="referenceTitre" placeholder="facultatif"></label>
-          </div>
+          <p class="aide" id="g-version"></p>
           <fieldset>
-            <legend>Montants reçus</legend>
+            <legend>Montants fournis par l'événement</legend>
             <div id="g-montants"></div>
-            <button type="button" id="g-exemple" class="lien">Remplir avec l'exemple</button>
           </fieldset>
-          <label>Identifiant de l'événement<input name="eventId" id="g-eventId" required></label>
-          <p class="aide">Renvoyer le même identifiant ne crée pas de deuxième écriture. C'est voulu.</p>
-          <button class="principal">Envoyer au moteur</button>
+          <label>Libellé<input name="libelle" placeholder="repris de la définition si vide"></label>
+          <div class="paire">
+            <label>Application source<input name="applicationSource" value="PAGE_TEST"></label>
+            <label>Référence de l'opération<input name="referenceOperationSource" placeholder="facultatif"></label>
+          </div>
+          <button class="principal">Générer</button>
         </form>
         <div id="g-resultat" aria-live="polite"></div>
       </div>
     </section>
 
-    <!-- =================== 3. VALIDER =================== -->
+    <!-- =================== 3. ÉCRITURES =================== -->
     <section id="ecritures" class="panneau" hidden>
-      <h1>Valider les écritures</h1>
-      <p class="phrase">Une autre personne que le créateur valide l'écriture. Elle reçoit alors son numéro et ne change plus. Pour essayer : créez en gestionnaire, validez en comptable.</p>
+      <h1>Écritures comptables</h1>
+      <p class="phrase">Les écritures générées. Une écriture en brouillon se valide ou s'annule ; validée, elle ne change plus.</p>
+      <div class="ajout filtres">
+        <label>Statut
+          <select id="e-filtre">
+            <option value="">Tous</option>
+            <option value="BROUILLON">Brouillon</option>
+            <option value="VALIDEE">Validée</option>
+            <option value="ANNULEE">Annulée</option>
+          </select>
+        </label>
+        <label class="large">Rechercher<input id="e-recherche" placeholder="Référence ou événement"></label>
+      </div>
       <div class="valider">
-        <table class="liste-ecritures"><thead><tr><th>N°</th><th>Événement</th><th>Statut</th><th class="num">Montant</th></tr></thead><tbody id="t-ecritures"></tbody></table>
-        <div id="detail-ecriture"><p class="vide">Choisissez une écriture pour voir ses lignes.</p></div>
+        <table class="liste-ecritures"><thead><tr><th>Référence</th><th>Événement</th><th>Date</th><th>Statut</th><th class="num">Montant</th></tr></thead><tbody id="t-ecritures"></tbody></table>
+        <div id="detail-ecriture"><p class="vide">Choisissez une écriture pour voir ses mouvements.</p></div>
       </div>
     </section>
-    <!-- =================== 4. RETOURS =================== -->
+
+    <!-- =================== 4. MOUVEMENTS =================== -->
+    <section id="mouvements" class="panneau" hidden>
+      <h1>Mouvements comptables</h1>
+      <p class="phrase">Toutes les lignes de toutes les écritures. Recherchez par compte ou par référence.</p>
+      <div class="ajout filtres">
+        <label class="large">Rechercher<input id="m-recherche" placeholder="Compte ou référence"></label>
+      </div>
+      <table><thead><tr><th>Écriture</th><th>Statut</th><th>Compte</th><th class="num">Débit</th><th class="num">Crédit</th><th>Devise</th></tr></thead><tbody id="t-mouvements"></tbody></table>
+    </section>
+
+    <!-- =================== 5. RETOURS =================== -->
     <section id="retours" class="panneau" hidden>
       <h1>Donner vos retours</h1>
       <p class="phrase">Pour chaque point, indiquez s'il fonctionne et écrivez ce qui ne va pas ou ce qui manque. Tout s'enregistre dès que vous changez un statut ou quittez une observation.</p>
@@ -207,7 +172,7 @@
         <tbody id="t-retours"></tbody>
       </table>
       <form id="f-retour" class="ajout">
-        <label>Fonctionnalité<input name="fonctionnalite" placeholder="Règles d'événement"></label>
+        <label>Fonctionnalité<input name="fonctionnalite" placeholder="Versions"></label>
         <label class="large">Point à ajouter<input name="critere" placeholder="Ce qui manque ou ce qu'il faudrait vérifier" required></label>
         <button>Ajouter le point</button>
       </form>

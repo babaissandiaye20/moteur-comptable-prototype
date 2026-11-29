@@ -1,0 +1,166 @@
+package com.dmplus.moteurcomptable.parametrage;
+
+import com.dmplus.moteurcomptable.ecriture.dto.DemandeGenerationDto;
+import com.dmplus.moteurcomptable.ecriture.dto.EcritureDto;
+import com.dmplus.moteurcomptable.ecriture.service.EcritureService;
+import com.dmplus.moteurcomptable.parametrage.dto.ParametrageDtos.DefinitionSaisie;
+import com.dmplus.moteurcomptable.parametrage.dto.ParametrageDtos.MouvementSaisi;
+import com.dmplus.moteurcomptable.parametrage.dto.ParametrageDtos.VersionDto;
+import com.dmplus.moteurcomptable.parametrage.entity.Evenement;
+import com.dmplus.moteurcomptable.parametrage.entity.EvenementVersion;
+import com.dmplus.moteurcomptable.parametrage.entity.SourceValeur;
+import com.dmplus.moteurcomptable.parametrage.entity.StatutVersion;
+import com.dmplus.moteurcomptable.parametrage.entity.TypeEvenement;
+import com.dmplus.moteurcomptable.parametrage.service.ParametrageService;
+import com.dmplus.moteurcomptable.shared.entity.Sens;
+import com.dmplus.moteurcomptable.shared.exception.MoteurException;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.util.List;
+import java.util.Map;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+/** Le parcours du modèle du lead, de bout en bout, sur une base H2 en mémoire. */
+@SpringBootTest
+@Transactional
+class ParcoursModeleLeadTest {
+
+    private static final LocalDate DEBUT = LocalDate.of(2026, 10, 1);
+
+    @Autowired
+    ParametrageService p;
+    @Autowired
+    EcritureService ecritures;
+
+    Evenement dec;
+    SourceValeur tirage;
+    SourceValeur commissions;
+
+    @BeforeEach
+    void parametrer() {
+        TypeEvenement fmi = p.creerType("FMI_T", "Opérations du FMI", null);
+        dec = p.creerEvenement(fmi.getId(), "DEC_TIR_T", "Décaissement d'un tirage", null);
+        tirage = p.creerSource(dec.getId(), "TIRAGE", "Montant du tirage", null);
+        commissions = p.creerSource(dec.getId(), "COMMISSIONS", "Montant des commissions", null);
+    }
+
+    @Test
+    void circuit_complet_puis_generation() {
+        EvenementVersion v = brouillon(DEBUT, null, List.of(ecriture("Décaissement", "4711000", "5711000", tirage, "MONTANT")));
+        assertThat(v.getStatut()).isEqualTo(StatutVersion.BROUILLON);
+        assertThat(v.getNumeroVersion()).isEqualTo(1);
+
+        activer(v);
+        assertThat(p.historique(v.getId())).extracting(h -> h.getStatutApres())
+                .containsExactly(StatutVersion.BROUILLON, StatutVersion.TRANSMIS, StatutVersion.VERIFIE, StatutVersion.ACTIF);
+
+        List<EcritureDto> res = ecritures.generer(demande(LocalDate.of(2026, 11, 20), Map.of("TIRAGE", new BigDecimal("125000000"))));
+        assertThat(res).hasSize(1);
+        EcritureDto e = res.getFirst();
+        assertThat(e.reference()).matches("EC-2026-\\d{5}");
+        assertThat(e.statut()).isEqualTo("BROUILLON");
+        assertThat(e.equilibree()).isTrue();
+        assertThat(e.mouvements()).extracting(EcritureDto.MouvementDto::compteGeneral).containsExactly("4711000", "5711000");
+        assertThat(e.totalDebit()).isEqualByComparingTo("125000000");
+
+        EcritureDto validee = ecritures.valider(e.id(), "comptable");
+        assertThat(validee.statut()).isEqualTo("VALIDEE");
+        assertThat(validee.validePar()).isEqualTo("comptable");
+        assertThatThrownBy(() -> ecritures.annuler(e.id(), "comptable"))
+                .isInstanceOf(MoteurException.class).hasFieldOrPropertyWithValue("code", "STATUT_INVALIDE");
+    }
+
+    @Test
+    void plusieurs_ecritures_et_formule() {
+        EvenementVersion v = brouillon(DEBUT, null, List.of(
+                ecriture("Décaissement", "4711000", "5711000", tirage, "MONTANT"),
+                new DefinitionSaisie("Commissions partagées", List.of(
+                        new MouvementSaisi("6311000", Sens.D, commissions.getId(), "MONTANT", "XOF"),
+                        new MouvementSaisi("4011000", Sens.C, commissions.getId(), "MONTANT * 0.5", "XOF"),
+                        new MouvementSaisi("4012000", Sens.C, commissions.getId(), "MONTANT * 0.5", "XOF")))));
+        activer(v);
+        List<EcritureDto> res = ecritures.generer(demande(DEBUT,
+                Map.of("TIRAGE", new BigDecimal("1000"), "COMMISSIONS", new BigDecimal("30"))));
+        assertThat(res).hasSize(2);
+        assertThat(res.get(1).mouvements()).extracting(EcritureDto.MouvementDto::montantCredit)
+                .filteredOn(m -> m != null).allSatisfy(m -> assertThat(m).isEqualByComparingTo("15"));
+    }
+
+    @Test
+    void desequilibre_refuse_des_la_saisie() {
+        assertThatThrownBy(() -> brouillon(DEBUT, null, List.of(new DefinitionSaisie("Faux", List.of(
+                new MouvementSaisi("4711000", Sens.D, tirage.getId(), "MONTANT", "XOF"),
+                new MouvementSaisi("5711000", Sens.C, commissions.getId(), "MONTANT", "XOF"))))))
+                .isInstanceOf(MoteurException.class).hasFieldOrPropertyWithValue("code", "ECRITURE_DESEQUILIBREE");
+    }
+
+    @Test
+    void source_d_un_autre_evenement_refusee() {
+        Evenement autre = p.creerEvenement(dec.getIdTypeEvenement(), "AUTRE_T", "Autre", null);
+        SourceValeur etrangere = p.creerSource(autre.getId(), "X", "Montant X", null);
+        assertThatThrownBy(() -> brouillon(DEBUT, null, List.of(ecriture("E", "1", "2", etrangere, "MONTANT"))))
+                .isInstanceOf(MoteurException.class).hasFieldOrPropertyWithValue("code", "SOURCE_AUTRE_EVENEMENT");
+    }
+
+    @Test
+    void une_seule_version_active_par_periode() {
+        activer(brouillon(DEBUT, null, List.of(ecriture("E", "4711000", "5711000", tirage, "MONTANT"))));
+        EvenementVersion v2 = brouillon(LocalDate.of(2027, 1, 1), null, List.of(ecriture("E", "4711000", "5721000", tirage, "MONTANT")));
+        p.transition(v2.getId(), "TRANSMETTRE", null, "gestionnaire");
+        p.transition(v2.getId(), "VERIFIER", null, "comptable");
+        assertThatThrownBy(() -> p.transition(v2.getId(), "ACTIVER", null, "comptable"))
+                .isInstanceOf(MoteurException.class).hasFieldOrPropertyWithValue("code", "PERIODE_DEJA_COUVERTE");
+    }
+
+    @Test
+    void version_transmise_figee_et_rejet_avec_commentaire() {
+        EvenementVersion v = brouillon(DEBUT, null, List.of(ecriture("E", "4711000", "5711000", tirage, "MONTANT")));
+        p.transition(v.getId(), "TRANSMETTRE", null, "gestionnaire");
+        assertThatThrownBy(() -> p.modifierBrouillon(v.getId(), new VersionDto(dec.getId(), DEBUT, null, null, "g",
+                List.of(ecriture("E", "1", "2", tirage, "MONTANT")))))
+                .isInstanceOf(MoteurException.class).hasFieldOrPropertyWithValue("code", "VERSION_FIGEE");
+        assertThatThrownBy(() -> p.transition(v.getId(), "REJETER", " ", "comptable"))
+                .isInstanceOf(MoteurException.class).hasFieldOrPropertyWithValue("code", "COMMENTAIRE_REQUIS");
+        p.transition(v.getId(), "REJETER", "Mauvais compte", "comptable");
+        assertThat(p.transition(v.getId(), "REMETTRE_EN_BROUILLON", null, "gestionnaire").getStatut()).isEqualTo(StatutVersion.BROUILLON);
+    }
+
+    @Test
+    void generation_sans_version_active_ou_montant_manquant_refusee() {
+        assertThatThrownBy(() -> ecritures.generer(demande(DEBUT, Map.of("TIRAGE", BigDecimal.TEN))))
+                .isInstanceOf(MoteurException.class).hasFieldOrPropertyWithValue("code", "VERSION_INTROUVABLE");
+        activer(brouillon(DEBUT, LocalDate.of(2026, 12, 31), List.of(ecriture("E", "4711000", "5711000", tirage, "MONTANT"))));
+        assertThatThrownBy(() -> ecritures.generer(demande(LocalDate.of(2027, 1, 1), Map.of("TIRAGE", BigDecimal.TEN))))
+                .isInstanceOf(MoteurException.class).hasFieldOrPropertyWithValue("code", "VERSION_INTROUVABLE");
+        assertThatThrownBy(() -> ecritures.generer(demande(DEBUT, Map.of())))
+                .isInstanceOf(MoteurException.class).hasFieldOrPropertyWithValue("code", "MONTANT_MANQUANT");
+    }
+
+    private EvenementVersion brouillon(LocalDate debut, LocalDate fin, List<DefinitionSaisie> defs) {
+        return p.creerVersion(new VersionDto(dec.getId(), debut, fin, null, "gestionnaire", defs));
+    }
+
+    private void activer(EvenementVersion v) {
+        p.transition(v.getId(), "TRANSMETTRE", null, "gestionnaire");
+        p.transition(v.getId(), "VERIFIER", null, "comptable");
+        p.transition(v.getId(), "ACTIVER", null, "comptable");
+    }
+
+    private static DefinitionSaisie ecriture(String lib, String debit, String credit, SourceValeur s, String formule) {
+        return new DefinitionSaisie(lib, List.of(
+                new MouvementSaisi(debit, Sens.D, s.getId(), formule, "XOF"),
+                new MouvementSaisi(credit, Sens.C, s.getId(), formule, "XOF")));
+    }
+
+    private DemandeGenerationDto demande(LocalDate date, Map<String, BigDecimal> montants) {
+        return new DemandeGenerationDto(dec.getCode(), date, null, null, "PAGE_TEST", "OP-1", "gestionnaire", montants);
+    }
+}

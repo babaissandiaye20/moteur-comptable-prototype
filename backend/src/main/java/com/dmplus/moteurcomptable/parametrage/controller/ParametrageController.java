@@ -1,36 +1,31 @@
 package com.dmplus.moteurcomptable.parametrage.controller;
 
-import com.dmplus.moteurcomptable.parametrage.dto.ParametrageDtos.CompteDto;
 import com.dmplus.moteurcomptable.parametrage.dto.ParametrageDtos.EvenementDto;
-import com.dmplus.moteurcomptable.parametrage.dto.ParametrageDtos.JournalDto;
-import com.dmplus.moteurcomptable.parametrage.dto.ParametrageDtos.MappingDto;
-import com.dmplus.moteurcomptable.parametrage.dto.ParametrageDtos.OperationDto;
-import com.dmplus.moteurcomptable.parametrage.dto.ParametrageDtos.RecetteDto;
-import com.dmplus.moteurcomptable.parametrage.dto.ParametrageDtos.RubriqueDto;
-import com.dmplus.moteurcomptable.parametrage.dto.ParametrageDtos.UtilisateurDto;
-import com.dmplus.moteurcomptable.parametrage.entity.Compte;
+import com.dmplus.moteurcomptable.parametrage.dto.ParametrageDtos.SourceValeurDto;
+import com.dmplus.moteurcomptable.parametrage.dto.ParametrageDtos.StatutDto;
+import com.dmplus.moteurcomptable.parametrage.dto.ParametrageDtos.TransitionDto;
+import com.dmplus.moteurcomptable.parametrage.dto.ParametrageDtos.TypeEvenementDto;
+import com.dmplus.moteurcomptable.parametrage.dto.ParametrageDtos.VersionDto;
 import com.dmplus.moteurcomptable.parametrage.entity.Evenement;
-import com.dmplus.moteurcomptable.parametrage.entity.Journal;
-import com.dmplus.moteurcomptable.parametrage.entity.Mapping;
-import com.dmplus.moteurcomptable.parametrage.entity.Operation;
-import com.dmplus.moteurcomptable.parametrage.entity.Recette;
-import com.dmplus.moteurcomptable.parametrage.entity.Rubrique;
+import com.dmplus.moteurcomptable.parametrage.entity.EvenementVersion;
+import com.dmplus.moteurcomptable.parametrage.entity.HistoriqueValidation;
+import com.dmplus.moteurcomptable.parametrage.entity.SourceValeur;
+import com.dmplus.moteurcomptable.parametrage.entity.TypeEvenement;
 import com.dmplus.moteurcomptable.parametrage.service.ParametrageService;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
-/**
- * Les URL du paramétrage. Aucune règle métier ici : le controller traduit HTTP vers Java
- * et délègue au service, qui porte les contraintes.
- */
+import java.util.List;
+
+/** Les URL du paramétrage. Aucune règle métier ici : tout est dans ParametrageService. */
 @RestController
 @RequestMapping("/api/parametrage")
 public class ParametrageController {
@@ -46,85 +41,65 @@ public class ParametrageController {
         return service.tout();
     }
 
-    @PostMapping("/operations")
+    @PostMapping("/types")
     @ResponseStatus(HttpStatus.CREATED)
-    public Operation creerOperation(@RequestBody OperationDto d) {
-        return service.creerOperation(d.code(), d.libelle());
+    public TypeEvenement creerType(@RequestBody TypeEvenementDto d) {
+        return service.creerType(d.code(), d.libelle(), d.description());
     }
 
-    @PostMapping("/journaux")
-    @ResponseStatus(HttpStatus.CREATED)
-    public Journal creerJournal(@RequestBody JournalDto d) {
-        return service.creerJournal(d.code(), d.libelle(), d.codeExterne());
+    @PutMapping("/types/{id}/statut")
+    public TypeEvenement statutType(@PathVariable Long id, @RequestBody StatutDto d) {
+        return service.statutType(id, d.statut());
     }
 
     @PostMapping("/evenements")
     @ResponseStatus(HttpStatus.CREATED)
     public Evenement creerEvenement(@RequestBody EvenementDto d) {
-        return service.creerEvenement(d.code(), d.libelle(), d.operationCode(), d.journalCode());
+        return service.creerEvenement(d.idTypeEvenement(), d.code(), d.libelle(), d.description());
     }
 
-    @PostMapping("/rubriques")
+    @PutMapping("/evenements/{id}/statut")
+    public Evenement statutEvenement(@PathVariable Long id, @RequestBody StatutDto d) {
+        return service.statutEvenement(id, d.statut());
+    }
+
+    @PostMapping("/sources")
     @ResponseStatus(HttpStatus.CREATED)
-    public Rubrique creerRubrique(@RequestBody RubriqueDto d) {
-        return service.creerRubrique(d.code(), d.libelle(), d.nature());
+    public SourceValeur creerSource(@RequestBody SourceValeurDto d) {
+        return service.creerSource(d.idEvenement(), d.code(), d.libelle(), d.description());
     }
 
-    @PostMapping("/comptes")
+    @PutMapping("/sources/{id}/statut")
+    public SourceValeur statutSource(@PathVariable Long id, @RequestBody StatutDto d) {
+        return service.statutSource(id, d.statut());
+    }
+
+    @PostMapping("/versions")
     @ResponseStatus(HttpStatus.CREATED)
-    public Compte creerCompte(@RequestBody CompteDto d) {
-        return service.creerCompte(d.code(), d.libelle());
+    public EvenementVersion creerVersion(@RequestBody VersionDto d) {
+        return service.creerVersion(d);
     }
 
-    @PostMapping("/mappings")
-    @ResponseStatus(HttpStatus.CREATED)
-    public Mapping creerMapping(@RequestBody MappingDto d) {
-        return service.creerMapping(d.rubriqueCode(), d.classeActif(), d.categorie(), d.compteCode());
+    /** Corriger un brouillon (dates, écritures, mouvements). Refusé après transmission. */
+    @PutMapping("/versions/{id}")
+    public EvenementVersion modifierBrouillon(@PathVariable Long id, @RequestBody VersionDto d) {
+        return service.modifierBrouillon(id, d);
     }
 
-    @PostMapping("/recettes")
-    @ResponseStatus(HttpStatus.CREATED)
-    public Recette creerRecette(@RequestBody RecetteDto d) {
-        return service.creerRecette(d.evenementCode(), d.dateEffet(), d.lignes(), d.utilisateur(), Boolean.TRUE.equals(d.publier()));
+    @DeleteMapping("/versions/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void supprimerBrouillon(@PathVariable Long id) {
+        service.supprimerBrouillon(id);
     }
 
-    // ---------- Suppression douce (204 = supprimé) ----------
+    /** Une étape du circuit : TRANSMETTRE, VERIFIER, REJETER, ACTIVER, EXPIRER, DESACTIVER, REMETTRE_EN_BROUILLON. */
+    @PostMapping("/versions/{id}/transition")
+    public EvenementVersion transition(@PathVariable Long id, @RequestBody TransitionDto d) {
+        return service.transition(id, d.action(), d.commentaire(), d.utilisateur());
+    }
 
-    @DeleteMapping("/operations/{code}")
-    @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void supprimerOperation(@PathVariable String code, @RequestParam(defaultValue = "false") boolean cascade) { service.supprimerOperation(code, cascade); }
-
-    @DeleteMapping("/journaux/{code}")
-    @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void supprimerJournal(@PathVariable String code, @RequestParam(defaultValue = "false") boolean cascade) { service.supprimerJournal(code, cascade); }
-
-    @DeleteMapping("/evenements/{code}")
-    @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void supprimerEvenement(@PathVariable String code, @RequestParam(defaultValue = "false") boolean cascade) { service.supprimerEvenement(code, cascade); }
-
-    @DeleteMapping("/rubriques/{code}")
-    @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void supprimerRubrique(@PathVariable String code, @RequestParam(defaultValue = "false") boolean cascade) { service.supprimerRubrique(code, cascade); }
-
-    @DeleteMapping("/comptes/{code}")
-    @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void supprimerCompte(@PathVariable String code, @RequestParam(defaultValue = "false") boolean cascade) { service.supprimerCompte(code, cascade); }
-
-    @DeleteMapping("/mappings/{id}")
-    @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void supprimerMapping(@PathVariable Long id) { service.supprimerMapping(id); }
-
-    /** Brouillon : effacé. Publiée : retirée, car les écritures passées la gardent. */
-    @DeleteMapping("/recettes/{id}")
-    @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void supprimerRecette(@PathVariable Long id) { service.supprimerRecette(id); }
-
-    /** Retirer une recette publiée. */
-    @PostMapping("/recettes/{id}/retirer")
-    public Recette retirerRecette(@PathVariable Long id) { return service.retirerRecette(id); }
-
-    @PostMapping("/recettes/{id}/publier")
-    public Recette publierRecette(@PathVariable Long id, @RequestBody UtilisateurDto d) {
-        return service.publierRecette(id, d.utilisateur());
+    @GetMapping("/versions/{id}/historique")
+    public List<HistoriqueValidation> historique(@PathVariable Long id) {
+        return service.historique(id);
     }
 }

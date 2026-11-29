@@ -1,315 +1,334 @@
 package com.dmplus.moteurcomptable.parametrage.service;
 
-import com.dmplus.moteurcomptable.shared.exception.MoteurException;
-import com.dmplus.moteurcomptable.parametrage.entity.Nature;
-import com.dmplus.moteurcomptable.shared.entity.Sens;
-import com.dmplus.moteurcomptable.parametrage.entity.Compte;
-import com.dmplus.moteurcomptable.parametrage.repository.CompteRepository;
+import com.dmplus.moteurcomptable.parametrage.dto.ParametrageDtos.DefinitionSaisie;
+import com.dmplus.moteurcomptable.parametrage.dto.ParametrageDtos.MouvementSaisi;
+import com.dmplus.moteurcomptable.parametrage.dto.ParametrageDtos.VersionDto;
+import com.dmplus.moteurcomptable.parametrage.entity.DefinitionEcriture;
+import com.dmplus.moteurcomptable.parametrage.entity.DefinitionMouvement;
 import com.dmplus.moteurcomptable.parametrage.entity.Evenement;
+import com.dmplus.moteurcomptable.parametrage.entity.EvenementVersion;
+import com.dmplus.moteurcomptable.parametrage.entity.HistoriqueValidation;
+import com.dmplus.moteurcomptable.parametrage.entity.SourceValeur;
+import com.dmplus.moteurcomptable.parametrage.entity.StatutReferentiel;
+import com.dmplus.moteurcomptable.parametrage.entity.StatutVersion;
+import com.dmplus.moteurcomptable.parametrage.entity.TypeEvenement;
 import com.dmplus.moteurcomptable.parametrage.repository.EvenementRepository;
-import com.dmplus.moteurcomptable.parametrage.entity.Journal;
-import com.dmplus.moteurcomptable.parametrage.repository.JournalRepository;
-import com.dmplus.moteurcomptable.parametrage.entity.Mapping;
-import com.dmplus.moteurcomptable.parametrage.repository.MappingRepository;
-import com.dmplus.moteurcomptable.parametrage.entity.Operation;
-import com.dmplus.moteurcomptable.parametrage.repository.OperationRepository;
-import com.dmplus.moteurcomptable.parametrage.entity.Recette;
-import com.dmplus.moteurcomptable.parametrage.entity.RecetteLigne;
-import com.dmplus.moteurcomptable.parametrage.repository.RecetteRepository;
-import com.dmplus.moteurcomptable.parametrage.entity.Rubrique;
-import com.dmplus.moteurcomptable.parametrage.entity.StatutRecette;
-import com.dmplus.moteurcomptable.parametrage.repository.RubriqueRepository;
+import com.dmplus.moteurcomptable.parametrage.repository.EvenementVersionRepository;
+import com.dmplus.moteurcomptable.parametrage.repository.HistoriqueValidationRepository;
+import com.dmplus.moteurcomptable.parametrage.repository.SourceValeurRepository;
+import com.dmplus.moteurcomptable.parametrage.repository.TypeEvenementRepository;
+import com.dmplus.moteurcomptable.shared.entity.Sens;
+import com.dmplus.moteurcomptable.shared.exception.MoteurException;
+import com.dmplus.moteurcomptable.shared.service.Formule;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.time.LocalDate;
+import java.math.BigDecimal;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.regex.Pattern;
 
 /**
- * Le paramétrage et ses contraintes. Le comptable remplit ; le code empêche les incohérences :
- * événement sans opération, journal inconnu, mapping vers un compte fermé, recette publiée modifiée…
+ * Le paramétrage du modèle du lead : type d'événement → événement → version datée → définitions d'écriture → mouvements.
+ * Les contrôles listés en fin de son script SQL sont faits ici, dans une transaction.
  */
 @Service
 @Transactional
 public class ParametrageService {
 
-    private final OperationRepository operations;
+    private static final Pattern CODE = Pattern.compile("^[A-Z0-9_]+$");
+    private static final Pattern COMPTE = Pattern.compile("^[A-Z0-9_]{1,40}$");
+    private static final Pattern DEVISE = Pattern.compile("^[A-Z]{2,5}$");
+
+    private final TypeEvenementRepository types;
     private final EvenementRepository evenements;
-    private final JournalRepository journaux;
-    private final RubriqueRepository rubriques;
-    private final CompteRepository comptes;
-    private final MappingRepository mappings;
-    private final RecetteRepository recettes;
+    private final SourceValeurRepository sources;
+    private final EvenementVersionRepository versions;
+    private final HistoriqueValidationRepository historique;
 
-    public ParametrageService(OperationRepository operations, EvenementRepository evenements,
-                              JournalRepository journaux, RubriqueRepository rubriques,
-                              CompteRepository comptes, MappingRepository mappings,
-                              RecetteRepository recettes) {
-        this.operations = operations;
+    public ParametrageService(TypeEvenementRepository types, EvenementRepository evenements,
+                              SourceValeurRepository sources, EvenementVersionRepository versions,
+                              HistoriqueValidationRepository historique) {
+        this.types = types;
         this.evenements = evenements;
-        this.journaux = journaux;
-        this.rubriques = rubriques;
-        this.comptes = comptes;
-        this.mappings = mappings;
-        this.recettes = recettes;
+        this.sources = sources;
+        this.versions = versions;
+        this.historique = historique;
     }
 
-    public Operation creerOperation(String code, String libelle) {
-        String c = code(code);
-        if (operations.existsById(c)) {
-            throw dejaExistant("L'opération", c);
+    // ---------- Référentiels ----------
+
+    public TypeEvenement creerType(String code, String libelle, String description) {
+        String c = code(code, 40);
+        if (types.existsByCode(c)) {
+            throw new MoteurException("DEJA_EXISTANT", "Le type d'événement " + c + " existe déjà");
         }
-        if (operations.existeSupprime(c)) { // supprimé puis recréé : on restaure la ligne avec les nouvelles valeurs
-            operations.restaurer(c, libelle);
-            return operations.findById(c).orElseThrow();
-        }
-        return operations.save(new Operation(c, libelle));
+        return types.save(new TypeEvenement(c, libelle(libelle), texte(description)));
     }
 
-    public Journal creerJournal(String code, String libelle, String codeExterne) {
-        String c = code(code);
-        if (journaux.existsById(c)) {
-            throw dejaExistant("Le journal", c);
+    public Evenement creerEvenement(Long idType, String code, String libelle, String description) {
+        TypeEvenement type = types.findById(idType == null ? -1 : idType)
+                .orElseThrow(() -> new MoteurException("TYPE_INCONNU", "Choisissez un type d'événement existant"));
+        if (type.getStatut() != StatutReferentiel.ACTIF) {
+            throw new MoteurException("TYPE_INACTIF", "Le type " + type.getCode() + " est inactif");
         }
-        if (journaux.existeSupprime(c)) { // supprimé puis recréé : on restaure la ligne avec les nouvelles valeurs
-            journaux.restaurer(c, libelle, codeExterne);
-            return journaux.findById(c).orElseThrow();
+        String c = code(code, 60);
+        if (evenements.existsByCode(c)) {
+            throw new MoteurException("DEJA_EXISTANT", "L'événement " + c + " existe déjà");
         }
-        return journaux.save(new Journal(c, libelle, codeExterne));
+        return evenements.save(new Evenement(type.getId(), c, libelle(libelle), texte(description)));
     }
 
-    /** Un événement appartient à UNE seule opération et va dans UN journal, tous deux existants. */
-    public Evenement creerEvenement(String code, String libelle, String operationCode, String journalCode) {
-        String c = code(code);
-        if (evenements.existsById(c)) {
-            throw dejaExistant("L'événement", c);
+    /** Un montant que l'événement fournit. Le code est ce que l'application source envoie (TIRAGE, INTERETS…). */
+    public SourceValeur creerSource(Long idEvenement, String code, String libelle, String description) {
+        Evenement e = evenement(idEvenement);
+        String c = code(code, 80);
+        if (sources.existsByIdEvenementAndCode(e.getId(), c)) {
+            throw new MoteurException("DEJA_EXISTANT", "L'événement " + e.getCode() + " a déjà la source " + c);
         }
-        if (operationCode == null || !operations.existsById(operationCode)) {
-            throw new MoteurException("OPERATION_INCONNUE", "L'opération « " + operationCode + " » n'existe pas");
-        }
-        Journal journal = journaux.findById(journalCode == null ? "" : journalCode)
-                .orElseThrow(() -> new MoteurException("JOURNAL_INCONNU", "Le journal « " + journalCode + " » n'existe pas"));
-        if (!journal.isActif()) {
-            throw new MoteurException("JOURNAL_INACTIF", "Le journal " + journalCode + " est fermé");
-        }
-        if (evenements.existeSupprime(c)) { // supprimé puis recréé : on restaure la ligne avec les nouvelles valeurs
-            evenements.restaurer(c, libelle, operationCode, journalCode);
-            return evenements.findById(c).orElseThrow();
-        }
-        return evenements.save(new Evenement(c, libelle, operationCode, journalCode));
+        return sources.save(new SourceValeur(e.getId(), c, libelle(libelle), texte(description)));
     }
 
-    public Rubrique creerRubrique(String code, String libelle, Nature nature) {
-        String c = code(code);
-        if (nature == null) {
-            throw new MoteurException("NATURE_REQUISE", "Indiquez la nature : ACTIF, CHARGE, PASSIF ou PRODUIT");
-        }
-        if (rubriques.existsById(c)) {
-            throw dejaExistant("La rubrique", c);
-        }
-        if (rubriques.existeSupprime(c)) { // supprimé puis recréé : on restaure la ligne avec les nouvelles valeurs
-            rubriques.restaurer(c, libelle, nature.name());
-            return rubriques.findById(c).orElseThrow();
-        }
-        return rubriques.save(new Rubrique(c, libelle, nature));
+    public TypeEvenement statutType(Long id, StatutReferentiel s) {
+        TypeEvenement t = types.findById(id).orElseThrow(() -> new MoteurException("TYPE_INCONNU", "Type " + id + " introuvable"));
+        t.changerStatut(statut(s));
+        return t;
     }
 
-    public Compte creerCompte(String code, String libelle) {
-        String c = code(code);
-        if (comptes.existsById(c)) {
-            throw dejaExistant("Le compte", c);
-        }
-        if (comptes.existeSupprime(c)) { // supprimé puis recréé : on restaure la ligne avec les nouvelles valeurs
-            comptes.restaurer(c, libelle);
-            return comptes.findById(c).orElseThrow();
-        }
-        return comptes.save(new Compte(c, libelle, true));
+    public Evenement statutEvenement(Long id, StatutReferentiel s) {
+        Evenement e = evenement(id);
+        e.changerStatut(statut(s));
+        return e;
     }
 
-    /** Le mapping ne pointe que vers une rubrique existante et un compte ouvert ; une ligne par combinaison. */
-    public Mapping creerMapping(String rubriqueCode, String classeActif, String categorie, String compteCode) {
-        String classe = valeurOuTous(classeActif);
-        String cat = valeurOuTous(categorie);
-        if (rubriqueCode == null || !rubriques.existsById(rubriqueCode)) {
-            throw new MoteurException("RUBRIQUE_INCONNUE", "La rubrique « " + rubriqueCode + " » n'existe pas");
-        }
-        Compte compte = comptes.findById(compteCode == null ? "" : compteCode)
-                .orElseThrow(() -> new MoteurException("COMPTE_INCONNU", "Le compte « " + compteCode + " » n'existe pas"));
-        if (!compte.isActif()) {
-            throw new MoteurException("COMPTE_INACTIF", "Le compte " + compteCode + " est fermé");
-        }
-        if (mappings.existsByRubriqueCodeAndClasseActifAndCategorie(rubriqueCode, classe, cat)) {
-            throw new MoteurException("DEJA_EXISTANT",
-                    "Un mapping existe déjà pour " + rubriqueCode + " / " + classe + " / " + cat);
-        }
-        return mappings.save(new Mapping(rubriqueCode, classe, cat, compteCode));
+    public SourceValeur statutSource(Long id, StatutReferentiel s) {
+        SourceValeur v = sources.findById(id).orElseThrow(() -> new MoteurException("SOURCE_INCONNUE", "Source " + id + " introuvable"));
+        v.changerStatut(statut(s));
+        return v;
     }
 
-    /** Crée la version suivante d'une recette (en brouillon), et la publie si demandé. */
-    public Recette creerRecette(String evenementCode, LocalDate dateEffet, List<LigneSaisie> lignes,
-                                String utilisateur, boolean publier) {
-        if (evenementCode == null || !evenements.existsById(evenementCode)) {
-            throw new MoteurException("EVENEMENT_INCONNU", "L'événement « " + evenementCode + " » n'existe pas");
+    // ---------- Versions ----------
+
+    /** Crée la version suivante de l'événement, au statut BROUILLON. */
+    public EvenementVersion creerVersion(VersionDto d) {
+        Evenement e = evenement(d.idEvenement());
+        String auteur = utilisateur(d.utilisateur());
+        EvenementVersion v = new EvenementVersion(e.getId(), versions.dernierNumero(e.getId()) + 1,
+                d.dateDebutValidite(), d.dateFinValidite(), texte(d.commentaire()), auteur);
+        remplir(v, e, d.definitions());
+        v = versions.save(v);
+        historique.save(new HistoriqueValidation(v.getId(), "Création du brouillon", null, StatutVersion.BROUILLON,
+                texte(d.commentaire()), auteur));
+        return v;
+    }
+
+    /** Un brouillon se corrige librement ; une version transmise ou plus loin ne se modifie plus. */
+    public EvenementVersion modifierBrouillon(Long id, VersionDto d) {
+        EvenementVersion v = version(id);
+        exigerBrouillon(v);
+        Evenement e = evenement(v.getIdEvenement());
+        String auteur = utilisateur(d.utilisateur());
+        v.modifier(d.dateDebutValidite(), d.dateFinValidite(), texte(d.commentaire()));
+        v.viderDefinitions();
+        versions.flush(); // les anciennes lignes partent avant l'arrivée des nouvelles (codes uniques)
+        remplir(v, e, d.definitions());
+        historique.save(new HistoriqueValidation(v.getId(), "Brouillon modifié", StatutVersion.BROUILLON, StatutVersion.BROUILLON,
+                texte(d.commentaire()), auteur));
+        return v;
+    }
+
+    public void supprimerBrouillon(Long id) {
+        EvenementVersion v = version(id);
+        exigerBrouillon(v);
+        historique.deleteByIdEvenementVersion(v.getId());
+        versions.delete(v);
+    }
+
+    /** Fait avancer la version dans le circuit et enregistre l'étape dans l'historique. */
+    public EvenementVersion transition(Long id, String action, String commentaire, String utilisateur) {
+        EvenementVersion v = version(id);
+        String qui = utilisateur(utilisateur);
+        StatutVersion cible = switch (action == null ? "" : action.trim().toUpperCase()) {
+            case "TRANSMETTRE" -> StatutVersion.TRANSMIS;
+            case "VERIFIER" -> StatutVersion.VERIFIE;
+            case "REJETER" -> StatutVersion.REJETE;
+            case "ACTIVER" -> StatutVersion.ACTIF;
+            case "EXPIRER" -> StatutVersion.EXPIRE;
+            case "DESACTIVER" -> StatutVersion.DESACTIVE;
+            case "REMETTRE_EN_BROUILLON" -> StatutVersion.BROUILLON;
+            default -> throw new MoteurException("ACTION_INCONNUE", "Action « " + action + " » inconnue");
+        };
+        if (cible == StatutVersion.REJETE && texte(commentaire) == null) {
+            throw new MoteurException("COMMENTAIRE_REQUIS", "Indiquez pourquoi la version est rejetée");
         }
-        if (lignes == null || lignes.size() < 2) {
-            throw new MoteurException("RECETTE_INCOMPLETE", "Une règle d'événement a besoin d'au moins deux lignes");
+        if (cible == StatutVersion.TRANSMIS || cible == StatutVersion.ACTIF) {
+            controlerContenu(v, evenement(v.getIdEvenement()));
         }
-        int version = recettes.findFirstByEvenementCodeOrderByVersionDesc(evenementCode)
-                .map(r -> r.getVersion() + 1).orElse(1);
-        Recette recette = new Recette(evenementCode, version,
-                dateEffet == null ? LocalDate.of(2000, 1, 1) : dateEffet);
-        int ordre = 1;
-        for (LigneSaisie l : lignes) {
-            if (l.rubrique() == null || !rubriques.existsById(l.rubrique())) {
-                throw new MoteurException("RUBRIQUE_INCONNUE", "Ligne " + ordre + " : la rubrique « " + l.rubrique() + " » n'existe pas");
+        if (cible == StatutVersion.ACTIF) {
+            for (EvenementVersion autre : versions.findByIdEvenementAndStatut(v.getIdEvenement(), StatutVersion.ACTIF)) {
+                if (!autre.getId().equals(v.getId()) && autre.chevauche(v)) {
+                    throw new MoteurException("PERIODE_DEJA_COUVERTE",
+                            "La version " + autre.getNumeroVersion() + " est déjà active sur cette période"
+                                    + " : expirez-la ou donnez-lui une date de fin avant le " + v.getDateDebutValidite());
+                }
             }
-            if (l.sens() == null) {
-                throw new MoteurException("SENS_REQUIS", "Ligne " + ordre + " : indiquez le sens, D ou C");
-            }
-            if (l.montantSource() == null || l.montantSource().isBlank()) {
-                throw new MoteurException("CHAMP_REQUIS", "Ligne " + ordre + " : indiquez le montant à prendre dans l'événement");
-            }
-            recette.ajouterLigne(new RecetteLigne(ordre++, l.rubrique(), l.sens(), l.montantSource().trim(), l.facultative()));
         }
-        if (publier) {
-            recette.publier(utilisateur);
-        }
-        return recettes.save(recette);
+        StatutVersion avant = v.passerA(cible);
+        historique.save(new HistoriqueValidation(v.getId(), libelleAction(cible), avant, cible, texte(commentaire), qui));
+        return v;
     }
 
-    public Recette publierRecette(Long id, String utilisateur) {
-        Recette recette = recettes.findById(id)
-                .orElseThrow(() -> new MoteurException("RECETTE_INCONNUE", "Règle " + id + " introuvable"));
-        recette.publier(utilisateur);
-        return recette;
-    }
-
-    // ---------- Suppression douce ----------
-    // Sans cascade : refusée si l'élément est utilisé, avec la liste de ce qui en dépend.
-    // Avec cascade : on supprime aussi ce qui en dépend. Les recettes publiées sont RETIRÉES, jamais effacées,
-    // car des écritures y font référence. Les écritures elles-mêmes ne sont jamais touchées.
-
-    public void supprimerOperation(String code, boolean cascade) {
-        Operation o = operations.findById(code).orElseThrow(() -> introuvable("L'opération", code));
-        List<Evenement> dependants = evenements.findByOperationCode(code);
-        if (!dependants.isEmpty()) {
-            exigerCascade(cascade, "L'opération " + code, "les événements", codes(dependants.stream().map(Evenement::getCode).toList()));
-            dependants.forEach(e -> supprimerEvenement(e.getCode(), true));
-        }
-        o.supprimer();
-    }
-
-    public void supprimerJournal(String code, boolean cascade) {
-        Journal j = journaux.findById(code).orElseThrow(() -> introuvable("Le journal", code));
-        List<Evenement> dependants = evenements.findByJournalCode(code);
-        if (!dependants.isEmpty()) {
-            exigerCascade(cascade, "Le journal " + code, "les événements", codes(dependants.stream().map(Evenement::getCode).toList()));
-            dependants.forEach(e -> supprimerEvenement(e.getCode(), true));
-        }
-        j.supprimer();
-    }
-
-    public void supprimerEvenement(String code, boolean cascade) {
-        Evenement e = evenements.findById(code).orElseThrow(() -> introuvable("L'événement", code));
-        List<Recette> actives = recettes.findByEvenementCode(code).stream()
-                .filter(r -> r.getStatut() != StatutRecette.RETIREE).toList();
-        if (!actives.isEmpty()) {
-            exigerCascade(cascade, "L'événement " + code, "ses règles", "version " + codes(actives.stream().map(r -> String.valueOf(r.getVersion())).toList()));
-            actives.forEach(Recette::retirer);
-        }
-        e.supprimer();
-    }
-
-    public void supprimerRubrique(String code, boolean cascade) {
-        Rubrique r = rubriques.findById(code).orElseThrow(() -> introuvable("La rubrique", code));
-        List<Mapping> lignes = mappings.findByRubriqueCode(code);
-        List<Recette> utilisatrices = recettes.recettesUtilisantLaRubrique(code, StatutRecette.RETIREE);
-        if (!lignes.isEmpty() || !utilisatrices.isEmpty()) {
-            exigerCascade(cascade, "La rubrique " + code, "ce qui l'utilise",
-                    lignes.size() + " ligne(s) de mapping et " + utilisatrices.size() + " règle(s) d'événement");
-            lignes.forEach(Mapping::supprimer);
-            utilisatrices.forEach(Recette::retirer);
-        }
-        r.supprimer();
-    }
-
-    public void supprimerCompte(String code, boolean cascade) {
-        Compte c = comptes.findById(code).orElseThrow(() -> introuvable("Le compte", code));
-        List<Mapping> lignes = mappings.findByCompteCode(code);
-        if (!lignes.isEmpty()) {
-            exigerCascade(cascade, "Le compte " + code, "les lignes de mapping",
-                    codes(lignes.stream().map(m -> m.getRubriqueCode() + "/" + m.getClasseActif() + "/" + m.getCategorie()).toList()));
-            lignes.forEach(Mapping::supprimer);
-        }
-        c.supprimer();
-    }
-
-    /** Un mapping supprimé ne touche pas les écritures passées : leur compte a été recopié. */
-    public void supprimerMapping(Long id) {
-        mappings.findById(id).orElseThrow(() -> introuvable("Le mapping", String.valueOf(id))).supprimer();
-    }
-
-    public Recette retirerRecette(Long id) {
-        Recette r = recettes.findById(id).orElseThrow(() -> introuvable("La règle", String.valueOf(id)));
-        r.retirer();
-        return r;
-    }
-
-    /** Un brouillon n'a jamais servi : on l'efface. Une recette publiée est retirée (des écritures la référencent). */
-    public void supprimerRecette(Long id) {
-        Recette r = recettes.findById(id).orElseThrow(() -> introuvable("La règle", String.valueOf(id)));
-        if (r.getStatut() == StatutRecette.BROUILLON) {
-            recettes.delete(r);
-        } else {
-            r.retirer();
-        }
-    }
-
-    private static void exigerCascade(boolean cascade, String quoi, String dependants, String liste) {
-        if (!cascade) {
-            throw new MoteurException("ELEMENT_UTILISE",
-                    quoi + " est utilisé par " + dependants + " : " + liste
-                            + ". Supprimez-les d'abord, ou choisissez « Supprimer aussi ce qui en dépend ».");
-        }
-    }
-
-    private static String codes(List<String> liste) {
-        return String.join(", ", liste);
-    }
-
-    private static MoteurException introuvable(String quoi, String code) {
-        return new MoteurException("ELEMENT_INCONNU", quoi + " " + code + " n'existe pas");
+    @Transactional(readOnly = true)
+    public List<HistoriqueValidation> historique(Long idVersion) {
+        version(idVersion);
+        return historique.findByIdEvenementVersionOrderByDateActionAscIdAsc(idVersion);
     }
 
     @Transactional(readOnly = true)
     public Vue tout() {
-        return new Vue(operations.findAll(), journaux.findAll(), evenements.findAll(), rubriques.findAll(),
-                comptes.findAll(), mappings.findAll(), recettes.findAllByOrderByEvenementCodeAscVersionAsc());
+        return new Vue(types.findAllByOrderByCodeAsc(), evenements.findAllByOrderByCodeAsc(),
+                sources.findAllByOrderByIdEvenementAscCodeAsc(), versions.findAllByOrderByIdEvenementAscNumeroVersionDesc());
     }
 
-    public record LigneSaisie(String rubrique, Sens sens, String montantSource, Boolean ignorerSiZero) {
-        public boolean facultative() {
-            return Boolean.TRUE.equals(ignorerSiZero);
+    public record Vue(List<TypeEvenement> types, List<Evenement> evenements, List<SourceValeur> sources,
+                      List<EvenementVersion> versions) {
+    }
+
+    // ---------- Contrôles ----------
+
+    private void remplir(EvenementVersion v, Evenement e, List<DefinitionSaisie> definitions) {
+        if (definitions == null || definitions.isEmpty()) {
+            throw new MoteurException("VERSION_INCOMPLETE", "Ajoutez au moins une écriture à la version");
+        }
+        int ordre = 1;
+        for (DefinitionSaisie ds : definitions) {
+            String lib = ds.libelle() == null || ds.libelle().isBlank() ? "Écriture " + ordre : ds.libelle().trim();
+            DefinitionEcriture def = new DefinitionEcriture(
+                    "EC_" + e.getCode() + "_V" + v.getNumeroVersion() + "_" + ordre,
+                    lib, ordre);
+            int ligne = 1;
+            for (MouvementSaisi m : ds.mouvements() == null ? List.<MouvementSaisi>of() : ds.mouvements()) {
+                String ou = "« " + lib + " », ligne " + ligne;
+                String compte = m.compteGeneral() == null ? "" : m.compteGeneral().trim().toUpperCase();
+                if (!COMPTE.matcher(compte).matches()) {
+                    throw new MoteurException("COMPTE_INVALIDE", ou + " : compte général manquant ou invalide (chiffres, lettres, _)");
+                }
+                if (m.sens() == null) {
+                    throw new MoteurException("SENS_REQUIS", ou + " : indiquez le sens, D ou C");
+                }
+                String devise = m.codeDevise() == null ? "" : m.codeDevise().trim().toUpperCase();
+                if (!DEVISE.matcher(devise).matches()) {
+                    throw new MoteurException("DEVISE_INVALIDE", ou + " : devise manquante ou invalide (XOF, EUR…)");
+                }
+                def.ajouter(new DefinitionMouvement(ligne++, compte, m.sens(), m.idSourceValeur(),
+                        Formule.normaliser(m.formule()), devise));
+            }
+            v.ajouter(def);
+            ordre++;
+        }
+        controlerContenu(v, e);
+    }
+
+    /**
+     * Chaque écriture : au moins deux mouvements, des sources de cet événement, et l'équilibre garanti
+     * pour chaque source et chaque devise (somme des coefficients au débit = au crédit).
+     */
+    private void controlerContenu(EvenementVersion v, Evenement e) {
+        if (v.getDefinitions().isEmpty()) {
+            throw new MoteurException("VERSION_INCOMPLETE", "La version n'a aucune écriture");
+        }
+        for (DefinitionEcriture d : v.getDefinitions()) {
+            if (d.getMouvements().size() < 2) {
+                throw new MoteurException("ECRITURE_INCOMPLETE", "« " + d.getLibelle() + " » : il faut au moins deux mouvements");
+            }
+            Map<String, BigDecimal> ecart = new HashMap<>();
+            for (DefinitionMouvement m : d.getMouvements()) {
+                SourceValeur s = sources.findById(m.getIdSourceValeur() == null ? -1 : m.getIdSourceValeur())
+                        .orElseThrow(() -> new MoteurException("SOURCE_INCONNUE",
+                                "« " + d.getLibelle() + " », ligne " + m.getNumeroLigne() + " : choisissez la source du montant"));
+                if (!s.getIdEvenement().equals(e.getId())) {
+                    throw new MoteurException("SOURCE_AUTRE_EVENEMENT",
+                            "« " + d.getLibelle() + " », ligne " + m.getNumeroLigne() + " : la source " + s.getCode()
+                                    + " appartient à un autre événement");
+                }
+                if (s.getStatut() != StatutReferentiel.ACTIF) {
+                    throw new MoteurException("SOURCE_INACTIVE", "La source " + s.getCode() + " est inactive");
+                }
+                BigDecimal k = Formule.coefficient(m.getFormule());
+                ecart.merge(s.getLibelle() + " en " + m.getCodeDevise(), m.getSens() == Sens.D ? k : k.negate(), BigDecimal::add);
+            }
+            ecart.forEach((cle, reste) -> {
+                if (reste.signum() != 0) {
+                    throw new MoteurException("ECRITURE_DESEQUILIBREE",
+                            "« " + d.getLibelle() + " » déséquilibrée pour « " + cle
+                                    + " » : le débit et le crédit doivent prendre la même part de cette source");
+                }
+            });
         }
     }
 
-    public record Vue(List<Operation> operations, List<Journal> journaux, List<Evenement> evenements,
-                      List<Rubrique> rubriques, List<Compte> comptes, List<Mapping> mappings,
-                      List<Recette> recettes) {
+    private static String libelleAction(StatutVersion cible) {
+        return switch (cible) {
+            case TRANSMIS -> "Transmission pour vérification";
+            case VERIFIE -> "Vérification";
+            case REJETE -> "Rejet";
+            case ACTIF -> "Activation";
+            case EXPIRE -> "Expiration";
+            case DESACTIVE -> "Désactivation";
+            case BROUILLON -> "Remise en brouillon";
+        };
     }
 
-    private static String code(String v) {
-        if (v == null || v.isBlank()) {
+    private Evenement evenement(Long id) {
+        return evenements.findById(id == null ? -1 : id)
+                .orElseThrow(() -> new MoteurException("EVENEMENT_INCONNU", "Choisissez un événement existant"));
+    }
+
+    private EvenementVersion version(Long id) {
+        return versions.findById(id).orElseThrow(() -> new MoteurException("VERSION_INCONNUE", "Version " + id + " introuvable"));
+    }
+
+    private static void exigerBrouillon(EvenementVersion v) {
+        if (v.getStatut() != StatutVersion.BROUILLON) {
+            throw new MoteurException("VERSION_FIGEE", "La version " + v.getNumeroVersion() + " est " + v.getStatut()
+                    + " : elle ne se modifie plus. Créez une nouvelle version.");
+        }
+    }
+
+    private static String code(String v, int max) {
+        String c = v == null ? "" : v.trim().toUpperCase().replace(' ', '_').replace('-', '_');
+        if (c.isEmpty()) {
             throw new MoteurException("CHAMP_REQUIS", "Le code est obligatoire");
         }
-        return v.trim().toUpperCase();
+        if (c.length() > max || !CODE.matcher(c).matches()) {
+            throw new MoteurException("CODE_INVALIDE", "Code « " + v + " » invalide : lettres, chiffres et _ uniquement, " + max + " caractères au plus");
+        }
+        return c;
     }
 
-    private static String valeurOuTous(String v) {
-        return v == null || v.isBlank() ? Mapping.TOUS : v.trim().toUpperCase();
+    private static String libelle(String v) {
+        if (v == null || v.isBlank()) {
+            throw new MoteurException("CHAMP_REQUIS", "Le libellé est obligatoire");
+        }
+        return v.trim();
     }
 
-    private static MoteurException dejaExistant(String quoi, String code) {
-        return new MoteurException("DEJA_EXISTANT", quoi + " " + code + " existe déjà");
+    private static String texte(String v) {
+        return v == null || v.isBlank() ? null : v.trim();
+    }
+
+    private static String utilisateur(String u) {
+        if (u == null || u.isBlank()) {
+            throw new MoteurException("UTILISATEUR_REQUIS", "Indiquez qui fait l'action");
+        }
+        return u.trim();
+    }
+
+    private static StatutReferentiel statut(StatutReferentiel s) {
+        if (s == null) {
+            throw new MoteurException("CHAMP_REQUIS", "Indiquez le statut : ACTIF ou INACTIF");
+        }
+        return s;
     }
 }
