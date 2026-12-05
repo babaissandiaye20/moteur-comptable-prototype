@@ -6,7 +6,7 @@
   <title>Tables du moteur comptable</title>
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="styles.css?v=lead1">
 </head>
 <body>
 <header class="barre">
@@ -16,10 +16,11 @@
 <main class="doc" style="margin:0 auto">
 <h1>Les tables du moteur comptable</h1>
 <p>Le prototype reprend <b>à l’identique le modèle du lead</b> (<code>moteur_comptable_modele_postgresql.sql</code>) : 9 tables, toutes préfixées <code>mc_</code>. Le paramétrage décrit les écritures à produire ; le moteur génère les écritures.</p>
-<ul class="sommaire"><li><a href="#parametrage">A. Paramétrage</a></li><li><a href="#ecritures">B. Écritures</a></li><li><a href="#controles">C. Contrôles faits par le moteur</a></li><li><a href="#ecarts">D. Ce que le modèle ne couvre pas encore</a></li></ul>
+<ul class="sommaire"><li><a href="#parametrage">A. Paramétrage</a></li><li><a href="#ecritures">B. Écritures</a></li><li><a href="#controles">C. Contrôles faits par le moteur</a></li><li><a href="#choix">D. Pas de rubrique ni de mapping</a></li><li><a href="#ecarts">E. Ce que le modèle ne couvre pas encore</a></li></ul>
 <figure><img src="tables.svg" alt="Schéma des 9 tables du modèle du lead et de leurs liens"></figure>
 <p>Chaîne : type d’événement → événement → version datée → définition d’écriture → mouvements → écriture générée.</p>
-<p>Prototype : Hibernate crée les tables à partir des entités. La contrainte PostgreSQL « une seule version active par période » (exclusion GiST) et la vue <code>v_mc_controle_equilibre</code> du script du lead sont faites par le code : elles marchent aussi sur la base H2 locale.</p>
+<p>La base est créée <b>par le script SQL du lead lui-même</b>, exécuté au démarrage par Flyway (<code>db/migration/V1__modele_lead.sql</code>) : mêmes tables, mêmes colonnes, mêmes contraintes CHECK, même exclusion GiST « une seule version active par période », même vue <code>v_mc_controle_equilibre</code>. Seule correction : la ligne 107 du script visait <code>mc_historique</code> au lieu de <code>mc_historique_validation</code>. Hibernate ne crée rien, il vérifie seulement que le code correspond aux tables.</p>
+<p>Une seule table s’ajoute, hors moteur : <code>retour</code>, la grille de retours des testeurs (menu 5). Elle disparaîtra avec le prototype.</p>
 <h2 id="parametrage">A. Paramétrage (package <code>parametrage</code>)</h2>
 <h3><code>mc_type_evenement</code> : la famille des événements</h3>
 <table><thead><tr><th>Colonne</th><th>Pourquoi</th></tr></thead><tbody><tr><td><code>code</code></td><td>Unique. Ex. FMI, IMO, TRS, PAY</td></tr><tr><td><code>libelle, description</code></td><td>Le nom affiché</td></tr><tr><td><code>statut</code></td><td>ACTIF ou INACTIF. Pas de suppression : on désactive. Un type inactif ne reçoit plus de nouvel événement</td></tr></tbody></table>
@@ -42,7 +43,7 @@
 <table><thead><tr><th>Colonne</th><th>Pourquoi</th></tr></thead><tbody><tr><td><code>reference</code></td><td>Unique. EC-2026-00001, posée à la génération</td></tr><tr><td><code>id_evenement_version, id_definition_ecriture</code></td><td>La version et la définition utilisées : un paramétrage modifié plus tard ne la touche pas</td></tr><tr><td><code>application_source, reference_operation_source</code></td><td>D’où vient l’opération</td></tr><tr><td><code>date_comptable, date_valeur, libelle</code></td><td>La date choisit la version active</td></tr><tr><td><code>montant_source, code_devise</code></td><td>Le montant de la source de la première ligne, et sa devise</td></tr><tr><td><code>statut</code></td><td>BROUILLON → VALIDEE ou ANNULEE</td></tr><tr><td><code>cree_par, valide_par, date_validation</code></td><td>Traçabilité</td></tr></tbody></table>
 <h3><code>mc_mouvement_comptable</code> : les lignes</h3>
 <table><thead><tr><th>Colonne</th><th>Pourquoi</th></tr></thead><tbody><tr><td><code>compte_general, sens</code></td><td>Recopiés de la définition</td></tr><tr><td><code>montant_debit, montant_credit</code></td><td>Le montant va dans une seule des deux colonnes, l’autre vaut 0</td></tr><tr><td><code>code_devise</code></td><td>La devise de la ligne</td></tr></tbody></table>
-<h2 id="controles">C. Contrôles faits par le moteur</h2>
+<h2 id="controles">C. Contrôles faits par le moteur (en plus de ceux de la base)</h2>
 <ul>
 <li>Une version a au moins une écriture ; chaque écriture a au moins deux mouvements.</li>
 <li>Une ligne ne prend qu’une source <b>de son événement</b>.</li>
@@ -51,13 +52,15 @@
 <li>Chaque étape du circuit est enregistrée dans l’historique.</li>
 <li>À la génération : montant manquant ou nul refusé, équilibre par devise vérifié, toutes les écritures de l’événement enregistrées ou aucune.</li>
 <li>Une écriture validée ou annulée ne change plus.</li>
+<li>Une même opération (application source + référence) n’est comptabilisée qu’une fois ; après annulation, elle peut l’être de nouveau.</li>
+<li>Relais de version : à l’activation d’une nouvelle version, l’ancienne peut rester active jusqu’à la veille de sa date de début. Pas de trou de période, et une opération antidatée garde la règle de son époque.</li>
 </ul>
-<h2 id="ecarts">D. Ce que le modèle ne couvre pas encore</h2>
+<h2 id="choix">D. Choix assumé : pas de rubrique ni de mapping</h2>
+<p>Le compte général est écrit directement dans chaque ligne par le comptable. Le moteur ne connaît ni rubrique ni table de correspondance : il reste ainsi utilisable par n’importe quelle application source, pas seulement SIGAP. C’est une décision du lead.</p>
+<h2 id="ecarts">E. Ce que le modèle ne couvre pas encore</h2>
 <p>Points à discuter avec le lead, absents de son script et donc du prototype :</p>
 <ul>
-<li><b>Rubrique et mapping</b> : le compte est écrit dans la ligne. Le guide développeurs (section 6.1) demande une rubrique et un mapping rubrique × classe × catégorie → compte.</li>
 <li><b>Journal et numérotation sans trou</b> par journal et par exercice : la référence EC-… suit l’identifiant technique, elle peut avoir des trous.</li>
-<li><b>Doublons</b> : le même événement envoyé deux fois crée deux séries d’écritures (index non unique sur la source).</li>
 <li><b>Règle des 4 yeux</b> : rien n’empêche l’auteur de vérifier sa propre version ou de valider sa propre écriture.</li>
 </ul>
 </main>

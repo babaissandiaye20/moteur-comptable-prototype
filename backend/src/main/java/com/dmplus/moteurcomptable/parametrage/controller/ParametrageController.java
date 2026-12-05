@@ -95,7 +95,7 @@ public class ParametrageController {
     /** Une étape du circuit : TRANSMETTRE, VERIFIER, REJETER, ACTIVER, EXPIRER, DESACTIVER, REMETTRE_EN_BROUILLON. */
     @PostMapping("/versions/{id}/transition")
     public EvenementVersion transition(@PathVariable Long id, @RequestBody TransitionDto d) {
-        return service.transition(id, d.action(), d.commentaire(), d.utilisateur());
+        return service.transition(id, d.action(), d.commentaire(), d.utilisateur(), Boolean.TRUE.equals(d.cloturerPrecedente()));
     }
 
     @GetMapping("/versions/{id}/historique")

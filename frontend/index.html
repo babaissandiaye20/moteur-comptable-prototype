@@ -5,182 +5,195 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Moteur comptable · prototype</title>
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="styles.css?v=lead4">
 </head>
 <body>
-<header class="barre">
-  <div class="marque"><strong>Moteur comptable</strong> <span>prototype de test</span></div>
-  <div class="role" role="group" aria-label="Agir en tant que">
-    <span>Vous agissez en tant que</span>
-    <select id="role" aria-label="Rôle">
-      <option value="gestionnaire">Gestionnaire · saisit le paramétrage</option>
-      <option value="comptable">Comptable · vérifie et valide</option>
-    </select>
-  </div>
-  <a class="lien-retours" href="tables.html">Les tables expliquées</a>
-</header>
-
-<div class="page">
-  <aside class="plan" aria-label="Plan">
-    <button class="etape actif" data-etape="parametrage"><span class="num">1</span>Paramétrer</button>
-    <ol class="sous-plan" id="sous-plan">
-      <li><button data-param="types" class="actif">Types d'événements <em id="n-types">0</em></button></li>
-      <li><button data-param="evenements">Événements et sources <em id="n-evenements">0</em></button></li>
-      <li><button data-param="versions">Versions et écritures <em id="n-versions">0</em></button></li>
-    </ol>
-    <button class="etape" data-etape="generer"><span class="num">2</span>Générer des écritures</button>
-    <button class="etape" data-etape="ecritures"><span class="num">3</span>Écritures comptables</button>
-    <button class="etape" data-etape="mouvements"><span class="num">4</span>Mouvements comptables</button>
-    <button class="etape" data-etape="retours"><span class="num">5</span>Donner vos retours</button>
+<div class="app">
+  <!-- Navigation reprise de la maquette du lead -->
+  <aside class="sidebar" aria-label="Navigation">
+    <div class="logo"><span class="logo-mark">MC</span><span class="brand-name">MOTEUR<br>COMPTABLE</span></div>
+    <div class="navhead">TABLEAU DE BORD</div>
+    <button class="nav" data-page="accueil"><span class="symbol">◫</span><span class="nav-label">Vue d’ensemble</span></button>
+    <div class="navhead">PARAMÉTRAGE</div>
+    <button class="nav" data-page="types"><span class="symbol">▦</span><span class="nav-label">Types d’évènements</span></button>
+    <button class="nav active" data-page="setup"><span class="symbol">◇</span><span class="nav-label">Évènements &amp; schémas</span></button>
+    <div class="navhead">OPÉRATIONS COMPTABLES</div>
+    <button class="nav" data-page="ecritures"><span class="symbol">▣</span><span class="nav-label">Écritures comptables</span></button>
+    <button class="nav" data-page="mouvements"><span class="symbol">≡</span><span class="nav-label">Mouvements comptables</span></button>
+    <div class="navhead">PROTOTYPE</div>
+    <button class="nav" data-page="retours"><span class="symbol">✎</span><span class="nav-label">Donner vos retours</span></button>
+    <a class="nav" href="tables.html"><span class="symbol">ⓘ</span><span class="nav-label">Les tables expliquées</span></a>
   </aside>
 
-  <main>
-    <div id="message" class="message" role="status" aria-live="polite" hidden></div>
-    <div id="reveil" class="reveil" role="status" hidden>Le serveur se réveille, cela peut prendre une minute. La page se met à jour toute seule.</div>
-
-    <!-- =================== 1. PARAMÉTRER =================== -->
-    <section id="parametrage" class="panneau">
-      <div class="bloc" data-bloc="types">
-        <h1>Types d'événements</h1>
-        <p class="phrase">La famille des événements : opérations du FMI, immobilisations, trésorerie, paiements. Chaque événement appartient à un seul type.</p>
-        <form id="f-types" class="ajout">
-          <label>Code<input name="code" placeholder="FMI" required maxlength="40"></label>
-          <label class="large">Libellé<input name="libelle" placeholder="Opérations du FMI" required></label>
-          <label class="large">Description<input name="description" placeholder="facultatif"></label>
-          <button>Ajouter</button>
-        </form>
-        <table><thead><tr><th>Code</th><th>Libellé</th><th>Événements</th><th>Statut</th><th></th></tr></thead><tbody id="t-types"></tbody></table>
+  <main class="main">
+    <header class="top">
+      <div>
+        <div class="eyebrow" id="eyebrow">Moteur comptable · Paramétrage</div>
+        <h1 id="titre">Paramétrage des évènements</h1>
+        <div class="small muted">Gestion des règles et des traitements comptables</div>
       </div>
-
-      <div class="bloc" data-bloc="evenements" hidden>
-        <h1>Événements et sources de valeur</h1>
-        <p class="phrase">L'événement est le fait précis que l'application envoie : décaissement d'un tirage, intérêts. Ses sources de valeur sont les montants qu'il fournit ; chaque ligne d'écriture en prendra un.</p>
-        <form id="f-evenements" class="ajout">
-          <label>Type<select name="idTypeEvenement" data-liste="types" required></select></label>
-          <label>Code<input name="code" placeholder="DEC_TIR" required maxlength="60"></label>
-          <label class="large">Libellé<input name="libelle" placeholder="Décaissement d'un tirage" required></label>
-          <button>Ajouter</button>
-        </form>
-        <table><thead><tr><th>Code</th><th>Libellé</th><th>Type</th><th>Sources</th><th>Statut</th><th></th></tr></thead><tbody id="t-evenements"></tbody></table>
-
-        <div class="sources" id="zone-sources">
-          <h2>Sources de valeur de <span id="s-evenement">l'événement</span></h2>
-          <p class="aide">Le code est le nom que l'application source envoie avec le montant (ex. TIRAGE). Le libellé est ce que voit le comptable.</p>
-          <form id="f-sources" class="ajout">
-            <label>Événement<select name="idEvenement" id="s-choix" data-liste="evenements" required></select></label>
-            <label>Code<input name="code" placeholder="TIRAGE" required maxlength="80"></label>
-            <label class="large">Libellé<input name="libelle" placeholder="Montant du tirage" required></label>
-            <button>Ajouter la source</button>
-          </form>
-          <table><thead><tr><th>Code</th><th>Libellé</th><th>Statut</th><th></th></tr></thead><tbody id="t-sources"></tbody></table>
-        </div>
-      </div>
-
-      <div class="bloc" data-bloc="versions" hidden>
-        <h1>Versions et écritures</h1>
-        <p class="phrase">Pour chaque événement, des versions datées. Une version décrit les écritures à produire et leurs mouvements, puis suit le circuit : brouillon, transmise, vérifiée, active. Une seule version est active à une date donnée.</p>
-        <div class="ajout filtres">
-          <label>Type d'événement<select id="v-type"></select></label>
-        </div>
-        <div class="reglage">
-          <nav class="liste-evenements" id="v-evenements" aria-label="Événements"></nav>
-          <div id="v-contenu"></div>
-        </div>
-      </div>
-    </section>
-
-    <!-- =================== 2. GÉNÉRER =================== -->
-    <section id="generer" class="panneau" hidden>
-      <h1>Générer des écritures</h1>
-      <p class="phrase">Vous jouez l'application qui envoie l'événement. Le moteur prend la version active à la date comptable et produit une écriture par définition. L'aperçu se remplit pendant la saisie.</p>
-      <div class="generer">
-        <form id="f-generer" class="formulaire">
-          <label>Événement<select name="codeEvenement" id="g-evenement" required></select></label>
-          <div class="paire">
-            <label>Date comptable<input type="date" name="dateComptable" id="g-date" required></label>
-            <label>Date de valeur<input type="date" name="dateValeur"></label>
-          </div>
-          <p class="aide" id="g-version"></p>
-          <fieldset>
-            <legend>Montants fournis par l'événement</legend>
-            <div id="g-montants"></div>
-          </fieldset>
-          <label>Libellé<input name="libelle" placeholder="repris de la définition si vide"></label>
-          <div class="paire">
-            <label>Application source<input name="applicationSource" value="PAGE_TEST"></label>
-            <label>Référence de l'opération<input name="referenceOperationSource" placeholder="facultatif"></label>
-          </div>
-          <button class="principal">Générer</button>
-        </form>
-        <div id="g-resultat" aria-live="polite"></div>
-      </div>
-    </section>
-
-    <!-- =================== 3. ÉCRITURES =================== -->
-    <section id="ecritures" class="panneau" hidden>
-      <h1>Écritures comptables</h1>
-      <p class="phrase">Les écritures générées. Une écriture en brouillon se valide ou s'annule ; validée, elle ne change plus.</p>
-      <div class="ajout filtres">
-        <label>Statut
-          <select id="e-filtre">
-            <option value="">Tous</option>
-            <option value="BROUILLON">Brouillon</option>
-            <option value="VALIDEE">Validée</option>
-            <option value="ANNULEE">Annulée</option>
+      <div class="row-actions">
+        <label class="role">Vous agissez en tant que
+          <select id="role" aria-label="Rôle">
+            <option value="gestionnaire">Gestionnaire · saisit le paramétrage</option>
+            <option value="comptable">Comptable · vérifie et valide</option>
           </select>
         </label>
-        <label class="large">Rechercher<input id="e-recherche" placeholder="Référence ou événement"></label>
+        <button type="button" class="btn" id="exporter">Exporter les données</button>
       </div>
-      <div class="valider">
-        <table class="liste-ecritures"><thead><tr><th>Référence</th><th>Événement</th><th>Date</th><th>Statut</th><th class="num">Montant</th></tr></thead><tbody id="t-ecritures"></tbody></table>
-        <div id="detail-ecriture"><p class="vide">Choisissez une écriture pour voir ses mouvements.</p></div>
+    </header>
+
+    <div id="message" class="toast" role="status" aria-live="polite" hidden></div>
+    <div id="reveil" class="banner" role="status" hidden>Le serveur se réveille, cela peut prendre une minute. La page se met à jour toute seule.</div>
+
+    <!-- =================== VUE D'ENSEMBLE =================== -->
+    <section id="accueil" class="page" hidden>
+      <div class="banner"><b>Prototype de test.</b> Les données sont celles saisies dans ce prototype ; elles ne constituent pas un paramétrage comptable réel.</div>
+      <div class="grid4" id="a-chiffres"></div>
+      <div class="panel"><div class="panel-head"><span>À faire</span><span class="small muted">Ce qui attend une action, et qui doit la faire</span></div>
+        <div class="table-scroll"><table><thead><tr><th>Élément</th><th>Statut</th><th>Qui · quoi</th><th></th></tr></thead><tbody id="a-afaire"></tbody></table></div>
+      </div>
+      <div class="panel"><div class="panel-head"><span>Chaîne de comptabilisation</span></div>
+        <div class="pad">
+          <div class="flow"><span>Type d’évènement</span><b>→</b><span>Évènement</span><b>→</b><span>Version</span><b>→</b><span>Définition d’écriture</span><b>→</b><span>Mouvements</span><b>→</b><span>Écriture générée</span></div>
+          <div class="hint" style="margin-top:15px">Les versions permettent de conserver l’historique des règles. Lors de la génération, le moteur applique la version active à la date comptable et contrôle l’équilibre des mouvements.</div>
+        </div>
+      </div>
+      <div class="panel"><div class="panel-head"><span>Dernières écritures</span><button type="button" class="btn tiny" data-aller="ecritures">Journal →</button></div>
+        <div class="table-scroll"><table><thead><tr><th>Référence</th><th>Évènement</th><th class="num">Montant</th><th>Statut</th></tr></thead><tbody id="a-ecritures"></tbody></table></div>
+      </div>
+      <button type="button" class="btn primary" data-generer>＋ Simuler une écriture</button>
+    </section>
+
+    <!-- =================== TYPES D'ÉVÈNEMENTS =================== -->
+    <section id="types" class="page" hidden>
+      <div class="hint lexique">Un <b>type d’évènement</b> est une simple famille de classement (FMI, Immobilisations, Trésorerie…). Vous en créez rarement. Les règles comptables ne se saisissent pas ici, mais dans <b>Évènements &amp; schémas</b>.</div>
+      <div class="toolbar"><span></span><button type="button" class="btn primary" id="b-nouveau-type">＋ Ajouter un type</button></div>
+      <div class="panel"><div class="panel-head"><span>Référentiel</span></div>
+        <div class="table-scroll"><table><thead><tr><th>Code</th><th>Libellé</th><th>Évènements</th><th>Statut</th><th>Actions</th></tr></thead><tbody id="t-types"></tbody></table></div>
       </div>
     </section>
 
-    <!-- =================== 4. MOUVEMENTS =================== -->
-    <section id="mouvements" class="panneau" hidden>
-      <h1>Mouvements comptables</h1>
-      <p class="phrase">Toutes les lignes de toutes les écritures. Recherchez par compte ou par référence.</p>
-      <div class="ajout filtres">
-        <label class="large">Rechercher<input id="m-recherche" placeholder="Compte ou référence"></label>
+    <!-- =================== ÉVÈNEMENTS & SCHÉMAS =================== -->
+    <section id="setup" class="page">
+      <div class="type-select-row">
+        <label for="v-type">Type d’évènement</label>
+        <select id="v-type"></select>
+        <button type="button" class="btn primary" id="b-nouvel-evenement">＋ Nouvel évènement</button>
       </div>
-      <table><thead><tr><th>Écriture</th><th>Statut</th><th>Compte</th><th class="num">Débit</th><th class="num">Crédit</th><th>Devise</th></tr></thead><tbody id="t-mouvements"></tbody></table>
+      <div class="hint lexique" id="lexique">
+        <div class="between"><b>Comment paramétrer un évènement</b><button type="button" class="btn link" id="masquer-lexique">Masquer</button></div>
+        <ol class="lexique-liste">
+          <li><b>Évènement</b> : le fait que l’application envoie au moteur, par ex. « Décaissement d’un tirage » (DEC_TIR). <i>Créé une seule fois.</i></li>
+          <li><b>Sources de valeur</b> : les montants que l’évènement transporte, par ex. TIRAGE, COMMISSIONS.</li>
+          <li><b>Version</b> : la règle comptable, c’est-à-dire quels comptes débiter et créditer, valable à partir d’une date. <i>On crée une nouvelle version quand la règle change</i> ; l’évènement, lui, ne change pas.</li>
+          <li><b>Circuit</b> : la version est transmise, vérifiée puis activée. Seule une version active produit des écritures.</li>
+        </ol>
+      </div>
+      <div class="setup-grid">
+        <div class="panel event-panel"><div class="panel-head"><b>Évènements</b></div><div class="pad" id="v-evenements"></div></div>
+        <div id="v-contenu"></div>
+      </div>
     </section>
 
-    <!-- =================== 5. RETOURS =================== -->
-    <section id="retours" class="panneau" hidden>
-      <h1>Donner vos retours</h1>
-      <p class="phrase">Pour chaque point, indiquez s'il fonctionne et écrivez ce qui ne va pas ou ce qui manque. Tout s'enregistre dès que vous changez un statut ou quittez une observation.</p>
+    <!-- =================== ÉCRITURES COMPTABLES =================== -->
+    <section id="ecritures" class="page" hidden>
+      <div id="e-liste">
+        <div class="toolbar">
+          <input id="e-recherche" placeholder="⌕ Référence ou évènement..." aria-label="Rechercher une écriture">
+          <button type="button" class="btn primary" data-generer>＋ Générer une écriture</button>
+        </div>
+        <div class="tabs" id="e-onglets">
+          <button class="tab active" data-filtre="">Tous</button>
+          <button class="tab" data-filtre="BROUILLON">Brouillon</button>
+          <button class="tab" data-filtre="VALIDEE">Validée</button>
+          <button class="tab" data-filtre="ANNULEE">Annulée</button>
+        </div>
+        <div class="panel"><div class="panel-head"><span>Journal comptable</span></div>
+          <div class="table-scroll"><table><thead><tr><th>Référence</th><th>Évènement</th><th>Version</th><th>Date</th><th class="num">Montant</th><th>Devise</th><th>Statut</th><th>Action</th></tr></thead><tbody id="t-ecritures"></tbody></table></div>
+        </div>
+      </div>
+      <div id="detail-ecriture" hidden></div>
+    </section>
+
+    <!-- =================== MOUVEMENTS COMPTABLES =================== -->
+    <section id="mouvements" class="page" hidden>
+      <div class="toolbar">
+        <input id="m-recherche" placeholder="⌕ Compte ou référence..." aria-label="Rechercher un mouvement">
+        <button type="button" class="btn" data-aller="ecritures">Journal des écritures →</button>
+      </div>
+      <div class="panel"><div class="panel-head"><span>Journal des mouvements</span></div>
+        <div class="table-scroll"><table><thead><tr><th>Écriture</th><th>Statut</th><th>Compte</th><th class="num">Débit</th><th class="num">Crédit</th><th>Devise</th><th>Action</th></tr></thead><tbody id="t-mouvements"></tbody><tfoot id="m-totaux"></tfoot></table></div>
+      </div>
+    </section>
+
+    <!-- =================== RETOURS (prototype) =================== -->
+    <section id="retours" class="page" hidden>
+      <p class="muted">Pour chaque point, indiquez s'il fonctionne et écrivez ce qui ne va pas ou ce qui manque. Tout s'enregistre dès que vous changez un statut ou quittez une observation.</p>
       <div class="bilan" id="r-bilan" aria-live="polite"></div>
-      <div class="ajout filtres">
-        <label>Afficher
-          <select id="r-filtre">
-            <option value="">Tous les points</option>
-            <option value="NON_TESTE">Non testés</option>
-            <option value="VALIDE">Valides</option>
-            <option value="PAS_VALIDE">Pas valides</option>
-            <option value="RESTE_A_FAIRE">Reste à faire</option>
-          </select>
-        </label>
-        <button type="button" id="r-csv" class="secondaire">Télécharger (CSV, s'ouvre dans Excel)</button>
+      <div class="toolbar">
+        <select id="r-filtre" aria-label="Afficher">
+          <option value="">Tous les points</option>
+          <option value="NON_TESTE">Non testés</option>
+          <option value="VALIDE">Valides</option>
+          <option value="PAS_VALIDE">Pas valides</option>
+          <option value="RESTE_A_FAIRE">Reste à faire</option>
+        </select>
+        <button type="button" id="r-csv" class="btn">Télécharger (CSV, s'ouvre dans Excel)</button>
       </div>
-      <table class="grille-retours">
-        <thead><tr><th>N°</th><th>Ce qu'il faut vérifier</th><th>Statut</th><th>Observation</th><th></th></tr></thead>
-        <tbody id="t-retours"></tbody>
-      </table>
-      <form id="f-retour" class="ajout">
+      <div class="panel">
+        <table class="grille-retours">
+          <thead><tr><th>N°</th><th>Ce qu'il faut vérifier</th><th>Statut</th><th>Observation</th><th></th></tr></thead>
+          <tbody id="t-retours"></tbody>
+        </table>
+      </div>
+      <form id="f-retour" class="toolbar ajout">
         <label>Fonctionnalité<input name="fonctionnalite" placeholder="Versions"></label>
         <label class="large">Point à ajouter<input name="critere" placeholder="Ce qui manque ou ce qu'il faudrait vérifier" required></label>
-        <button>Ajouter le point</button>
+        <button class="btn primary">Ajouter le point</button>
       </form>
     </section>
+
+    <div class="footer">Prototype relié au moteur · les données sont enregistrées dans la base du serveur.</div>
   </main>
 </div>
 
-<script src="config.js"></script>
-<script src="app.js"></script>
+<!-- =================== AJOUTER (type, évènement, source) : panneau latéral comme la maquette =================== -->
+<div class="overlay" id="tiroir-form" hidden>
+  <div class="drawer" role="dialog" aria-modal="true" aria-labelledby="tf-titre">
+    <div class="between"><span class="pill amber">Création</span><button type="button" class="btn" id="fermer-form">✕ Fermer</button></div>
+    <h2 id="tf-titre"></h2>
+    <div class="hint" id="tf-aide" style="margin-bottom:15px"></div>
+    <div id="tf-corps"></div>
+  </div>
+</div>
+
+<!-- =================== GÉNÉRER UNE ÉCRITURE (tiroir, comme la maquette) =================== -->
+<div class="overlay" id="tiroir" hidden>
+  <div class="drawer" role="dialog" aria-modal="true" aria-labelledby="tiroir-titre">
+    <div class="between"><span class="pill amber">Création</span><button type="button" class="btn" id="fermer-tiroir">✕ Fermer</button></div>
+    <h2 id="tiroir-titre">Générer une écriture</h2>
+    <div class="hint" style="margin-bottom:15px">Le moteur sélectionne la version active applicable à la date comptable et contrôle l’équilibre débit/crédit. Il produit une écriture par définition de la version.</div>
+    <form id="f-generer">
+      <div class="field"><label for="g-evenement">Évènement</label><select name="codeEvenement" id="g-evenement" required></select></div>
+      <div class="fields">
+        <div class="field"><label for="g-date">Date comptable</label><input type="date" name="dateComptable" id="g-date" required></div>
+        <div class="field"><label for="g-valeur">Date de valeur</label><input type="date" name="dateValeur" id="g-valeur"></div>
+      </div>
+      <p class="small muted" id="g-version"></p>
+      <div class="field"><label>Montants fournis par l’évènement</label><div id="g-montants"></div></div>
+      <div class="field"><label for="g-libelle">Libellé</label><input name="libelle" id="g-libelle" placeholder="repris de la définition si vide"></div>
+      <div class="fields">
+        <div class="field"><label for="g-app">Application source</label><input name="applicationSource" id="g-app" value="PAGE_TEST"></div>
+        <div class="field"><label for="g-ref">Référence de l’opération</label><input name="referenceOperationSource" id="g-ref" placeholder="facultatif"></div>
+      </div>
+      <div class="toolbar" style="justify-content:flex-end"><button type="button" class="btn" id="annuler-tiroir">Annuler</button><button class="btn primary">Générer</button></div>
+    </form>
+    <div id="g-resultat" aria-live="polite"></div>
+  </div>
+</div>
+
+<script src="config.js?v=lead4"></script>
+<script src="app.js?v=lead4"></script>
 </body>
 </html>

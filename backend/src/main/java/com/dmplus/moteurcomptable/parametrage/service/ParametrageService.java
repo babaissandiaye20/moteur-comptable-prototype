@@ -24,6 +24,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -147,6 +148,14 @@ public class ParametrageService {
 
     /** Fait avancer la version dans le circuit et enregistre l'étape dans l'historique. */
     public EvenementVersion transition(Long id, String action, String commentaire, String utilisateur) {
+        return transition(id, action, commentaire, utilisateur, false);
+    }
+
+    /**
+     * Avec cloturerPrecedente, l'activation clôt la version active qui commence avant celle-ci : elle reste active
+     * jusqu'à la veille. Sinon, un chevauchement de période est refusé.
+     */
+    public EvenementVersion transition(Long id, String action, String commentaire, String utilisateur, boolean cloturerPrecedente) {
         EvenementVersion v = version(id);
         String qui = utilisateur(utilisateur);
         StatutVersion cible = switch (action == null ? "" : action.trim().toUpperCase()) {
@@ -167,11 +176,24 @@ public class ParametrageService {
         }
         if (cible == StatutVersion.ACTIF) {
             for (EvenementVersion autre : versions.findByIdEvenementAndStatut(v.getIdEvenement(), StatutVersion.ACTIF)) {
-                if (!autre.getId().equals(v.getId()) && autre.chevauche(v)) {
+                if (autre.getId().equals(v.getId()) || !autre.chevauche(v)) {
+                    continue;
+                }
+                boolean cloturable = autre.getDateDebutValidite().isBefore(v.getDateDebutValidite())
+                        && (autre.getDateFinValidite() == null || v.getDateFinValidite() == null
+                        || !autre.getDateFinValidite().isAfter(v.getDateFinValidite()));
+                if (!cloturerPrecedente || !cloturable) {
                     throw new MoteurException("PERIODE_DEJA_COUVERTE",
                             "La version " + autre.getNumeroVersion() + " est déjà active sur cette période"
-                                    + " : expirez-la ou donnez-lui une date de fin avant le " + v.getDateDebutValidite());
+                                    + (cloturable ? " : vous pouvez la clore au " + v.getDateDebutValidite().minusDays(1)
+                                    + " pour que la version " + v.getNumeroVersion() + " prenne le relais"
+                                    : " : elle commence le même jour ou après, désactivez-la ou changez les dates"));
                 }
+                LocalDate fin = v.getDateDebutValidite().minusDays(1);
+                autre.cloturerAu(fin);
+                versions.saveAndFlush(autre); // la base doit voir la période close avant l'activation (exclusion GiST)
+                historique.save(new HistoriqueValidation(autre.getId(), "Clôture de période", StatutVersion.ACTIF, StatutVersion.ACTIF,
+                        "Remplacée par la version " + v.getNumeroVersion() + " à partir du " + v.getDateDebutValidite(), qui));
             }
         }
         StatutVersion avant = v.passerA(cible);

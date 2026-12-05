@@ -17,7 +17,9 @@ import com.dmplus.moteurcomptable.shared.exception.MoteurException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import com.dmplus.moteurcomptable.PostgresDeTest;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
@@ -28,8 +30,9 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-/** Le parcours du modèle du lead, de bout en bout, sur une base H2 en mémoire. */
+/** Le parcours du modèle du lead, de bout en bout, sur PostgreSQL avec le script du lead. */
 @SpringBootTest
+@Import(PostgresDeTest.class)
 @Transactional
 class ParcoursModeleLeadTest {
 
@@ -144,6 +147,35 @@ class ParcoursModeleLeadTest {
                 .isInstanceOf(MoteurException.class).hasFieldOrPropertyWithValue("code", "MONTANT_MANQUANT");
     }
 
+    @Test
+    void nouvelle_version_prend_le_relais_sans_trou_de_periode() {
+        EvenementVersion v1 = brouillon(DEBUT, null, List.of(ecriture("E", "4711000", "5711000", tirage, "MONTANT")));
+        activer(v1);
+        LocalDate relais = LocalDate.of(2027, 1, 1);
+        EvenementVersion v2 = brouillon(relais, null, List.of(ecriture("E", "4711000", "5721000", tirage, "MONTANT")));
+        p.transition(v2.getId(), "TRANSMETTRE", null, "gestionnaire");
+        p.transition(v2.getId(), "VERIFIER", null, "comptable");
+        p.transition(v2.getId(), "ACTIVER", null, "comptable", true);
+
+        assertThat(v1.getStatut()).isEqualTo(StatutVersion.ACTIF);
+        assertThat(v1.getDateFinValidite()).isEqualTo(relais.minusDays(1));
+        assertThat(p.historique(v1.getId())).extracting(h -> h.getAction()).contains("Clôture de période");
+        // Une opération antidatée garde la règle de son époque ; une opération récente prend la nouvelle.
+        assertThat(ecritures.generer(demande(LocalDate.of(2026, 12, 31), Map.of("TIRAGE", BigDecimal.TEN))).getFirst().numeroVersion()).isEqualTo(1);
+        assertThat(ecritures.generer(demande(relais, Map.of("TIRAGE", BigDecimal.TEN))).getFirst().mouvements())
+                .extracting(EcritureDto.MouvementDto::compteGeneral).containsExactly("4711000", "5721000");
+    }
+
+    @Test
+    void meme_operation_comptabilisee_une_seule_fois() {
+        activer(brouillon(DEBUT, null, List.of(ecriture("E", "4711000", "5711000", tirage, "MONTANT"))));
+        EcritureDto premiere = ecritures.generer(demande(DEBUT, Map.of("TIRAGE", BigDecimal.TEN), "SIGAP-42")).getFirst();
+        assertThatThrownBy(() -> ecritures.generer(demande(DEBUT, Map.of("TIRAGE", BigDecimal.TEN), "SIGAP-42")))
+                .isInstanceOf(MoteurException.class).hasFieldOrPropertyWithValue("code", "OPERATION_DEJA_COMPTABILISEE");
+        ecritures.annuler(premiere.id(), "comptable");
+        assertThat(ecritures.generer(demande(DEBUT, Map.of("TIRAGE", BigDecimal.TEN), "SIGAP-42"))).hasSize(1);
+    }
+
     private EvenementVersion brouillon(LocalDate debut, LocalDate fin, List<DefinitionSaisie> defs) {
         return p.creerVersion(new VersionDto(dec.getId(), debut, fin, null, "gestionnaire", defs));
     }
@@ -161,6 +193,10 @@ class ParcoursModeleLeadTest {
     }
 
     private DemandeGenerationDto demande(LocalDate date, Map<String, BigDecimal> montants) {
-        return new DemandeGenerationDto(dec.getCode(), date, null, null, "PAGE_TEST", "OP-1", "gestionnaire", montants);
+        return demande(date, montants, "OP-" + java.util.UUID.randomUUID());
+    }
+
+    private DemandeGenerationDto demande(LocalDate date, Map<String, BigDecimal> montants, String referenceOperation) {
+        return new DemandeGenerationDto(dec.getCode(), date, null, null, "PAGE_TEST", referenceOperation, "gestionnaire", montants);
     }
 }

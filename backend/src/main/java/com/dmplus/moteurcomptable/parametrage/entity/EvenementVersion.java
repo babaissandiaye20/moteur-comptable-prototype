@@ -113,6 +113,22 @@ public class EvenementVersion {
         return avant;
     }
 
+    /**
+     * Clôt la période d'une version active : elle reste ACTIVE jusqu'à cette date incluse, puis une autre version prend le relais.
+     * Les opérations antérieures gardent ainsi leur règle, sans trou ni chevauchement de période.
+     */
+    public void cloturerAu(LocalDate fin) {
+        if (statut != StatutVersion.ACTIF) {
+            throw new MoteurException("TRANSITION_INTERDITE", "Seule une version active peut être close");
+        }
+        if (fin == null || fin.isBefore(dateDebutValidite)) {
+            throw new MoteurException("DATES_INCOHERENTES",
+                    "La version " + numeroVersion + " commence le " + dateDebutValidite + " : elle ne peut pas être close avant");
+        }
+        this.dateFinValidite = fin;
+        this.dateModification = OffsetDateTime.now();
+    }
+
     /** La version couvre-t-elle cette date ? (dates inclusives, fin vide = sans limite) */
     public boolean couvre(LocalDate d) {
         return !d.isBefore(dateDebutValidite) && (dateFinValidite == null || !d.isAfter(dateFinValidite));

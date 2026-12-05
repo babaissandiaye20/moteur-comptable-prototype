@@ -24,5 +24,6 @@ public final class ParametrageDtos {
     public record MouvementSaisi(String compteGeneral, Sens sens, Long idSourceValeur, String formule, String codeDevise) {}
 
     /** Une étape du circuit : TRANSMETTRE, VERIFIER, REJETER, ACTIVER, EXPIRER, DESACTIVER, REMETTRE_EN_BROUILLON. */
-    public record TransitionDto(String action, String commentaire, String utilisateur) {}
+    /** cloturerPrecedente : à l'activation, clore la version active précédente la veille du début de celle-ci. */
+    public record TransitionDto(String action, String commentaire, String utilisateur, Boolean cloturerPrecedente) {}
 }

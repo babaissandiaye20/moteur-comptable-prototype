@@ -29,7 +29,8 @@ public class GestionErreurs {
     }
 
     static HttpStatus statutPour(String code) {
-        if (code.equals("COLLISION_IDENTIFIANT") || code.equals("DEJA_EXISTANT") || code.equals("ELEMENT_UTILISE")) {
+        if (code.equals("COLLISION_IDENTIFIANT") || code.equals("DEJA_EXISTANT") || code.equals("ELEMENT_UTILISE")
+                || code.equals("OPERATION_DEJA_COMPTABILISEE")) {
             return HttpStatus.CONFLICT;
         }
         if (code.endsWith("_INCONNU") || code.endsWith("_INCONNUE")) {

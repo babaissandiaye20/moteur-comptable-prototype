@@ -4,6 +4,7 @@ import com.dmplus.moteurcomptable.ecriture.dto.DemandeGenerationDto;
 import com.dmplus.moteurcomptable.ecriture.dto.EcritureDto;
 import com.dmplus.moteurcomptable.ecriture.entity.EcritureComptable;
 import com.dmplus.moteurcomptable.ecriture.entity.MouvementComptable;
+import com.dmplus.moteurcomptable.ecriture.entity.StatutEcriture;
 import com.dmplus.moteurcomptable.ecriture.repository.EcritureComptableRepository;
 import com.dmplus.moteurcomptable.parametrage.entity.DefinitionEcriture;
 import com.dmplus.moteurcomptable.parametrage.entity.DefinitionMouvement;
@@ -73,6 +74,17 @@ public class EcritureService {
             d.montants().forEach((k, val) -> montants.put(k.trim().toUpperCase(), val));
         }
         String auteur = d.utilisateur() == null || d.utilisateur().isBlank() ? "systeme" : d.utilisateur().trim();
+        String application = texte(d.applicationSource());
+        String referenceOperation = texte(d.referenceOperationSource());
+        if (application != null && referenceOperation != null) {
+            List<EcritureComptable> deja = ecritures.findByApplicationSourceAndReferenceOperationSourceAndStatutNot(
+                    application, referenceOperation, StatutEcriture.ANNULEE);
+            if (!deja.isEmpty()) {
+                throw new MoteurException("OPERATION_DEJA_COMPTABILISEE", "L'opération " + referenceOperation + " de " + application
+                        + " est déjà comptabilisée (" + String.join(", ", deja.stream().map(EcritureComptable::getReference).toList())
+                        + ") : annulez ces écritures pour la générer de nouveau");
+            }
+        }
 
         // On prépare tout avant d'enregistrer : une seule définition fausse et rien n'est écrit.
         List<EcritureComptable> preparees = new ArrayList<>();
