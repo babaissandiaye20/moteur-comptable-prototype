@@ -77,6 +77,7 @@ public class EcritureService {
         String application = texte(d.applicationSource());
         String referenceOperation = texte(d.referenceOperationSource());
         if (application != null && referenceOperation != null) {
+            ecritures.verrouillerOperation(application.length() + ":" + application + "|" + referenceOperation);
             List<EcritureComptable> deja = ecritures.findByApplicationSourceAndReferenceOperationSourceAndStatutNot(
                     application, referenceOperation, StatutEcriture.ANNULEE);
             if (!deja.isEmpty()) {
