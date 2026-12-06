@@ -166,12 +166,15 @@ public class ParametrageService {
             case "EXPIRER" -> StatutVersion.EXPIRE;
             case "DESACTIVER" -> StatutVersion.DESACTIVE;
             case "REMETTRE_EN_BROUILLON" -> StatutVersion.BROUILLON;
+            case "REVENIR_TRANSMIS" -> StatutVersion.TRANSMIS;
+            case "REVENIR_VERIFIE" -> StatutVersion.VERIFIE;
             default -> throw new MoteurException("ACTION_INCONNUE", "Action « " + action + " » inconnue");
         };
         if (cible == StatutVersion.REJETE && texte(commentaire) == null) {
             throw new MoteurException("COMMENTAIRE_REQUIS", "Indiquez pourquoi la version est rejetée");
         }
-        if (cible == StatutVersion.BROUILLON && v.getStatut() == StatutVersion.ACTIF) {
+        boolean retour = cible.ordinal() < v.getStatut().ordinal() && cible != StatutVersion.REJETE;
+        if (retour && v.getStatut() == StatutVersion.ACTIF) {
             long n = versions.nombreEcritures(v.getId());
             if (n > 0) {
                 throw new MoteurException("VERSION_UTILISEE", "La version " + v.getNumeroVersion() + " a déjà produit " + n
@@ -204,7 +207,9 @@ public class ParametrageService {
             }
         }
         StatutVersion avant = v.passerA(cible);
-        historique.save(new HistoriqueValidation(v.getId(), libelleAction(cible), avant, cible, texte(commentaire), qui));
+        String libelle = retour && cible != StatutVersion.BROUILLON ? "Retour à l'étape " + (cible == StatutVersion.TRANSMIS ? "Transmis" : "Vérifié")
+                : libelleAction(cible);
+        historique.save(new HistoriqueValidation(v.getId(), libelle, avant, cible, texte(commentaire), qui));
         return v;
     }
 

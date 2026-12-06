@@ -295,7 +295,10 @@ tfoot td{border-top:2px solid var(--border);background:var(--creme)}
 .choix-actif li{margin:3px 0}
 .date-fin{display:flex;flex-wrap:wrap;align-items:flex-end;gap:8px;margin-top:12px;padding-top:12px;border-top:1px solid var(--border)}
 .date-fin label{flex:0 1 200px}
-.work-retour{all:unset;display:flex;flex-direction:column;align-items:center;gap:7px;cursor:pointer;border-radius:10px;padding:2px 6px}
-.work-retour:hover .work-dot,.work-retour:focus-visible .work-dot{outline:3px solid #fff3;outline-offset:2px}
-.work-retour:focus-visible{outline:2px solid var(--gold)}
+.work-clic,.work-fixe{display:flex;flex-direction:column;align-items:center;gap:7px;border-radius:10px;padding:2px 6px;font:inherit;color:inherit}
+.work-clic{all:unset;display:flex;flex-direction:column;align-items:center;gap:7px;border-radius:10px;padding:2px 6px;cursor:pointer}
+.work-clic:hover .work-dot,.work-clic:focus-visible .work-dot{outline:3px solid #ffffff55;outline-offset:3px}
+.work-clic:focus-visible{outline:2px solid var(--gold)}
+.work-clic.avant .work-dot{background:#8a5a2b;box-shadow:0 0 0 2px var(--gold)}
+.work-clic:hover span{text-decoration:underline}
 .retour-ligne{margin:-8px 0 12px;text-align:right}

@@ -191,6 +191,22 @@ class ParcoursModeleLeadTest {
     }
 
     @Test
+    void retour_a_une_etape_precedente_du_circuit() {
+        EvenementVersion v = brouillon(DEBUT, null, List.of(ecriture("E", "4711000", "5711000", tirage, "MONTANT")));
+        activer(v);
+        p.transition(v.getId(), "REVENIR_VERIFIE", null, "comptable");
+        assertThat(v.getStatut()).isEqualTo(StatutVersion.VERIFIE);
+        p.transition(v.getId(), "REVENIR_TRANSMIS", null, "comptable");
+        assertThat(v.getStatut()).isEqualTo(StatutVersion.TRANSMIS);
+        assertThat(p.historique(v.getId())).extracting(h -> h.getAction()).contains("Retour à l'étape Vérifié", "Retour à l'étape Transmis");
+        p.transition(v.getId(), "VERIFIER", null, "comptable");
+        p.transition(v.getId(), "ACTIVER", null, "comptable");
+        ecritures.generer(demande(DEBUT, Map.of("TIRAGE", BigDecimal.TEN)));
+        assertThatThrownBy(() -> p.transition(v.getId(), "REVENIR_VERIFIE", null, "comptable"))
+                .isInstanceOf(MoteurException.class).hasFieldOrPropertyWithValue("code", "VERSION_UTILISEE");
+    }
+
+    @Test
     void date_de_fin_d_une_version_active() {
         EvenementVersion v = brouillon(DEBUT, null, List.of(ecriture("E", "4711000", "5711000", tirage, "MONTANT")));
         activer(v);
