@@ -6,7 +6,7 @@
   <title>Tables du moteur comptable</title>
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=lead10">
+  <link rel="stylesheet" href="styles.css?v=lead11">
 </head>
 <body>
 <header class="barre">
@@ -16,7 +16,7 @@
 <main class="doc" style="margin:0 auto">
 <h1>Les tables du moteur comptable</h1>
 <p>Le prototype reprend <b>à l’identique le modèle du lead</b> (<code>moteur_comptable_modele_postgresql.sql</code>) : 9 tables, toutes préfixées <code>mc_</code>. Le paramétrage décrit les écritures à produire ; le moteur génère les écritures.</p>
-<ul class="sommaire"><li><a href="#parametrage">A. Paramétrage</a></li><li><a href="#ecritures">B. Écritures</a></li><li><a href="#controles">C. Contrôles faits par le moteur</a></li><li><a href="#ecarts">D. Ce que le modèle ne couvre pas encore</a></li></ul>
+<ul class="sommaire"><li><a href="#parametrage">A. Paramétrage</a></li><li><a href="#ecritures">B. Écritures</a></li><li><a href="#controles">C. Contrôles faits par le moteur</a></li></ul>
 <figure><img src="tables.svg" alt="Schéma des 9 tables du modèle du lead et de leurs liens"></figure>
 <p>Chaîne : type d’événement → événement → version datée → définition d’écriture → mouvements → écriture générée.</p>
 <p>La base est créée <b>par le script SQL du lead lui-même</b>, exécuté au démarrage par Flyway (<code>db/migration/V1__modele_lead.sql</code>) : mêmes tables, mêmes colonnes, mêmes contraintes CHECK, même exclusion GiST « une seule version active par période », même vue <code>v_mc_controle_equilibre</code>. Seule correction : la ligne 107 du script visait <code>mc_historique</code> au lieu de <code>mc_historique_validation</code>. Hibernate ne crée rien, il vérifie seulement que le code correspond aux tables.</p>
@@ -54,12 +54,6 @@
 <li>Une écriture validée ou annulée ne change plus.</li>
 <li>Une même opération (application source + référence) n’est comptabilisée qu’une fois ; après annulation, elle peut l’être de nouveau.</li>
 <li>Relais de version : à l’activation d’une nouvelle version, l’ancienne peut rester active jusqu’à la veille de sa date de début. Pas de trou de période, et une opération antidatée garde la règle de son époque.</li>
-</ul>
-<h2 id="ecarts">D. Ce que le modèle ne couvre pas encore</h2>
-<p>Points à discuter avec le lead, absents de son script et donc du prototype :</p>
-<ul>
-<li><b>Journal et numérotation sans trou</b> par journal et par exercice : la référence EC-… suit l’identifiant technique, elle peut avoir des trous.</li>
-<li><b>Règle des 4 yeux</b> : rien n’empêche l’auteur de vérifier sa propre version ou de valider sa propre écriture.</li>
 </ul>
 </main>
 </body>
