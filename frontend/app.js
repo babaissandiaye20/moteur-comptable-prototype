@@ -360,13 +360,16 @@ function detailVersion(v) {
     && x.dateDebutValidite < v.dateDebutValidite && (!x.dateFinValidite || x.dateFinValidite >= v.dateDebutValidite)) : null;
   const transitions = (ACTIONS[v.statut] || []).map(([action, libelle]) => bouton(
     action === "ACTIVER" && precedente ? `Activer · la v${precedente.numeroVersion} s’arrête le ${dateFr(veille)}` : libelle, async () => {
+    if (action === "EXPIRER" && !confirm(`Expirer la version ${v.numeroVersion} ?\n\nElle cesse de s’appliquer après le ${dateFr(v.dateFinValidite ?? aujourdhui())}. `
+      + "Les opérations datées après seront refusées tant qu’aucune autre version n’est active.\n\nPour changer de règle, préférez « Nouvelle version » : l’ancienne s’arrêtera d’elle-même la veille.")) return;
+    if (action === "DESACTIVER" && !confirm(`Désactiver la version ${v.numeroVersion} ?\n\nElle ne produira plus aucune écriture, même pour ses dates passées. C’est définitif.`)) return;
     try {
       await post(`/api/parametrage/versions/${v.id}/transition`, { action, commentaire: commentaire.value, utilisateur: utilisateur(),
         cloturerPrecedente: action === "ACTIVER" && !!precedente });
       message(`Version ${v.numeroVersion} ${FAIT[action]}.`);
       await chargerParametrage();
     } catch (err) { message(err.message, false); }
-  }, action === "REJETER" || action === "DESACTIVER" ? "tiny red" : "tiny primary"));
+  }, action === "REJETER" || action === "DESACTIVER" ? "tiny red" : action === "EXPIRER" ? "tiny" : "tiny primary"));
   const outils = [];
   if (v.statut === "BROUILLON") {
     outils.push(bouton("Modifier", () => modifierBrouillon(v), "tiny"), bouton("Supprimer", async () => {
@@ -375,13 +378,16 @@ function detailVersion(v) {
       catch (err) { message(err.message, false); }
     }, "tiny red"));
   }
+  if (["ACTIF", "EXPIRE", "DESACTIVE"].includes(v.statut)) {
+    outils.push(bouton("＋ Nouvelle version à partir de celle-ci", () => nouvelleVersionDepuis(v), "tiny primary"));
+  }
   const meta = el("dl", { class: "meta-grid" }, [
     ["Code évènement", e.code], ["Libellé", e.libelle],
     ["Catégorie", typeDe(e.idTypeEvenement)?.libelle ?? ""], ["Créée par", v.creePar ?? "—"],
     ["Début de validité", dateFr(v.dateDebutValidite)], ["Fin de validité", v.dateFinValidite ? dateFr(v.dateFinValidite) : "Sans date de fin"],
     ...(v.commentaire ? [["Commentaire", v.commentaire]] : []),
   ].map(([t, d]) => el("div", {}, el("dt", { class: "meta-name" }, t), el("dd", { class: "meta-value" }, d))));
-  const definitions = v.definitions.length ? v.definitions.flatMap((d, i) => section("def" + i, `Écriture ${i + 1} · ${d.libelle} — Mouvements`,
+  const definitions = v.definitions.length ? v.definitions.flatMap((d, i) => section("def" + i, `Écriture ${i + 1}${d.libelle && d.libelle !== `Écriture ${i + 1}` ? ` · ${d.libelle}` : ""} — ${d.mouvements.length} mouvements`,
     table(["N°", "Compte", "Sens", "Source du montant", "Formule", "Devise"], d.mouvements.map((m) => ligne(
       String(m.numeroLigne), el("b", {}, m.compteGeneral), el("span", { class: "sens-" + m.sens }, m.sens === "D" ? "Débit" : "Crédit"),
       srcDe(m.idSourceValeur)?.libelle ?? "?", m.formule, m.codeDevise)), ""))) : [el("div", { class: "empty" }, "Aucune écriture définie")];
@@ -395,10 +401,14 @@ function detailVersion(v) {
       el("div", {},
         transitions.length ? el("div", { class: "circuit" }, el("b", { class: "small" }, "Circuit de validation"),
           el("div", { class: "small muted" }, PROCHAINE[v.statut] ?? ""),
+          v.statut === "ACTIF" ? el("ul", { class: "choix-actif small" },
+            el("li", {}, el("b", {}, "Changer les comptes ou les montants : "), "« ＋ Nouvelle version à partir de celle-ci » (en haut). Elle reprend ces lignes, vous les modifiez, et à son activation celle-ci s’arrête la veille de sa date de début."),
+            el("li", {}, el("b", {}, "Expirer : "), "la règle s’arrête aujourd’hui sans remplaçante. Les opérations datées après seront refusées."),
+            el("li", {}, el("b", {}, "Désactiver : "), "la règle ne produit plus rien, même pour ses dates passées (version saisie par erreur).")) : "",
           precedente ? el("div", { class: "small", style: "margin:6px 0" }, `La version ${precedente.numeroVersion} est active sur la même période. En activant, elle reste appliquée jusqu’au ${dateFr(veille)} inclus, puis la version ${v.numeroVersion} prend le relais : pas de trou, et les opérations antérieures gardent leur règle.`) : "",
           commentaire, el("div", { class: "row-actions" }, transitions))
           : el("div", { class: "hint" }, "Cette version est terminée : elle reste consultable avec ses écritures."),
-        ...section("meta", "Définition de l’écriture", meta),
+        ...section("meta", "Informations de la version", meta),
         ...definitions),
       el("aside", { class: "history-card" },
         el("div", { class: "history-title" }, el("span", {}, "◷  Historique"), nbEtapes), histo)));
@@ -419,6 +429,17 @@ function nouveauBrouillon() {
     definitions: [{ libelle: "Écriture 1", mouvements: [ligneVide("D"), ligneVide("C")] }] };
   vMode = "edition";
   afficherVersions();
+}
+// Nouvelle version qui reprend les lignes d'une version existante : on ne change que ce qui doit changer.
+function nouvelleVersionDepuis(v) {
+  vEvt = v.idEvenement;
+  const derniere = versionsDe(vEvt)[0];
+  brouillon = { id: null, numero: (derniere?.numeroVersion ?? 0) + 1, debut: aujourdhui(), fin: "", commentaire: `Reprise de la version ${v.numeroVersion}`,
+    definitions: v.definitions.map((d) => ({ libelle: d.libelle, mouvements: d.mouvements.map((m) => ({
+      compteGeneral: m.compteGeneral, sens: m.sens, idSourceValeur: m.idSourceValeur, formule: m.formule, codeDevise: m.codeDevise })) })) };
+  vMode = "edition";
+  afficherVersions();
+  message(`Version ${brouillon.numero} préparée à partir de la version ${v.numeroVersion} : modifiez les lignes et la date de début, puis enregistrez.`);
 }
 function modifierBrouillon(v) {
   brouillon = { id: v.id, numero: v.numeroVersion, debut: v.dateDebutValidite, fin: v.dateFinValidite ?? "", commentaire: v.commentaire ?? "",
