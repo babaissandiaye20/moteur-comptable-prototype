@@ -309,13 +309,21 @@ function panneauSources() {
 }
 
 const ETAPES = [["BROUILLON", "Brouillon"], ["TRANSMIS", "Transmis"], ["VERIFIE", "Vérifié"], ["ACTIF", "Actif"], ["FIN", "Expiré / désactivé"]];
-function frise(s) {
+// retour : action pour revenir en brouillon (null si ce n'est pas permis). L'étape « Brouillon » devient alors cliquable.
+function frise(s, retour, raison) {
   if (s === "REJETE") return el("div", { class: "work-strip rejet" }, "Version rejetée : remettez-la en brouillon pour la corriger.");
   let idx = s === "EXPIRE" || s === "DESACTIVE" ? 4 : ETAPES.findIndex(([c]) => c === s);
   if (idx < 0) idx = 0;
-  return el("ol", { class: "work-strip" }, ETAPES.map(([, l], i) =>
-    el("li", { class: "work-step" + (i < idx ? " done" : "") + (i === idx ? " current" : "") },
-      el("div", { class: "work-dot" }, i <= idx ? "✓" : String(i + 1)), el("span", {}, l))));
+  const bande = el("ol", { class: "work-strip" }, ETAPES.map(([, l], i) => {
+    const contenu = [el("div", { class: "work-dot" }, i <= idx ? "✓" : String(i + 1)), el("span", {}, l)];
+    const cliquable = i === 0 && idx > 0 && retour;
+    return el("li", { class: "work-step" + (i < idx ? " done" : "") + (i === idx ? " current" : "") },
+      cliquable ? el("button", { type: "button", class: "work-retour", title: "Revenir en brouillon pour corriger", onclick: retour }, contenu) : contenu);
+  }));
+  if (idx === 0) return bande;
+  return el("div", {}, bande, el("div", { class: "retour-ligne small" },
+    retour ? el("button", { type: "button", class: "btn link", onclick: retour }, "↶ Revenir en brouillon pour corriger")
+      : el("span", { class: "muted" }, raison || "")));
 }
 
 const FAIT = { TRANSMETTRE: "transmise au comptable", VERIFIER: "vérifiée", REJETER: "rejetée", ACTIVER: "activée : elle produit désormais les écritures",
@@ -411,7 +419,18 @@ function detailVersion(v) {
     el("div", { class: "between", style: "flex-wrap:wrap" },
       el("div", { class: "page-title" }, `${e.libelle} · ${typeDe(e.idTypeEvenement)?.libelle ?? ""} · Version ${v.numeroVersion}`),
       el("div", { class: "row-actions" }, statut(v.statut), ...outils, bouton("← Versions", () => { vMode = "liste"; afficherVersions(); }, "tiny"))),
-    frise(v.statut),
+    frise(v.statut,
+      actions.some(([a]) => a === "REMETTRE_EN_BROUILLON") ? async () => {
+        if (!confirm(`Revenir en brouillon pour corriger la version ${v.numeroVersion} ?\n\nElle cesse de s’appliquer jusqu’à ce qu’elle repasse par le circuit (transmise, vérifiée, activée).`)) return;
+        try {
+          await post(`/api/parametrage/versions/${v.id}/transition`, { action: "REMETTRE_EN_BROUILLON", commentaire: commentaire.value || "Correction", utilisateur: utilisateur() });
+          message(`Version ${v.numeroVersion} ${FAIT.REMETTRE_EN_BROUILLON}.`);
+          await chargerParametrage();
+          const maj = param.versions.find((x) => x.id === v.id); if (maj) modifierBrouillon(maj);
+        } catch (err) { message(err.message, false); }
+      } : null,
+      v.statut === "ACTIF" && nbEcritures > 0 ? `Retour en brouillon impossible : cette version a déjà produit ${nbEcritures} écriture(s). Utilisez « ＋ Nouvelle version à partir de celle-ci ».`
+        : ["EXPIRE", "DESACTIVE"].includes(v.statut) ? "Version terminée : elle ne revient plus en arrière. Utilisez « ＋ Nouvelle version à partir de celle-ci »." : ""),
     el("div", { class: "detail-columns" },
       el("div", {},
         transitions.length ? el("div", { class: "circuit" }, el("b", { class: "small" }, "Circuit de validation"),
