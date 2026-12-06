@@ -171,6 +171,13 @@ public class ParametrageService {
         if (cible == StatutVersion.REJETE && texte(commentaire) == null) {
             throw new MoteurException("COMMENTAIRE_REQUIS", "Indiquez pourquoi la version est rejetée");
         }
+        if (cible == StatutVersion.BROUILLON && v.getStatut() == StatutVersion.ACTIF) {
+            long n = versions.nombreEcritures(v.getId());
+            if (n > 0) {
+                throw new MoteurException("VERSION_UTILISEE", "La version " + v.getNumeroVersion() + " a déjà produit " + n
+                        + " écriture(s) : elle ne se modifie plus. Créez une nouvelle version à partir de celle-ci.");
+            }
+        }
         if (cible == StatutVersion.TRANSMIS || cible == StatutVersion.ACTIF) {
             controlerContenu(v, evenement(v.getIdEvenement()));
         }
@@ -198,6 +205,32 @@ public class ParametrageService {
         }
         StatutVersion avant = v.passerA(cible);
         historique.save(new HistoriqueValidation(v.getId(), libelleAction(cible), avant, cible, texte(commentaire), qui));
+        return v;
+    }
+
+    /**
+     * Fixe, change ou retire la date de fin d'une version active. Elle ne peut pas couper des écritures déjà produites,
+     * ni faire chevaucher une autre version active.
+     */
+    public EvenementVersion changerDateFin(Long id, LocalDate fin, String commentaire, String utilisateur) {
+        EvenementVersion v = version(id);
+        String qui = utilisateur(utilisateur);
+        LocalDate derniere = versions.derniereDateComptable(v.getId());
+        if (fin != null && derniere != null && fin.isBefore(derniere)) {
+            throw new MoteurException("ECRITURES_APRES_FIN", "Une écriture datée du " + derniere
+                    + " a déjà été produite avec cette version : la date de fin ne peut pas être antérieure");
+        }
+        LocalDate avant = v.getDateFinValidite();
+        v.changerDateFin(fin);
+        for (EvenementVersion autre : versions.findByIdEvenementAndStatut(v.getIdEvenement(), StatutVersion.ACTIF)) {
+            if (!autre.getId().equals(v.getId()) && autre.chevauche(v)) {
+                throw new MoteurException("PERIODE_DEJA_COUVERTE", "La version " + autre.getNumeroVersion()
+                        + " est active à partir du " + autre.getDateDebutValidite() + " : la date de fin doit être avant");
+            }
+        }
+        historique.save(new HistoriqueValidation(v.getId(), "Date de fin modifiée", StatutVersion.ACTIF, StatutVersion.ACTIF,
+                (avant == null ? "sans fin" : avant.toString()) + " → " + (fin == null ? "sans fin" : fin.toString())
+                        + (texte(commentaire) == null ? "" : " · " + commentaire.trim()), qui));
         return v;
     }
 
@@ -298,7 +331,7 @@ public class ParametrageService {
             case ACTIF -> "Activation";
             case EXPIRE -> "Expiration";
             case DESACTIVE -> "Désactivation";
-            case BROUILLON -> "Remise en brouillon";
+            case BROUILLON -> "Remise en brouillon pour correction";
         };
     }
 

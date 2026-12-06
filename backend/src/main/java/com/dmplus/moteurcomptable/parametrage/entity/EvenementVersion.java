@@ -129,6 +129,18 @@ public class EvenementVersion {
         this.dateModification = OffsetDateTime.now();
     }
 
+    /** Change la date de fin d'une version active (vide = sans limite). Le service vérifie écritures et chevauchements. */
+    public void changerDateFin(LocalDate fin) {
+        if (statut != StatutVersion.ACTIF) {
+            throw new MoteurException("VERSION_FIGEE", "Seule la date de fin d'une version active se modifie ici");
+        }
+        if (fin != null && fin.isBefore(dateDebutValidite)) {
+            throw new MoteurException("DATES_INCOHERENTES", "La date de fin est antérieure à la date de début (" + dateDebutValidite + ")");
+        }
+        this.dateFinValidite = fin;
+        this.dateModification = OffsetDateTime.now();
+    }
+
     /** La version couvre-t-elle cette date ? (dates inclusives, fin vide = sans limite) */
     public boolean couvre(LocalDate d) {
         return !d.isBefore(dateDebutValidite) && (dateFinValidite == null || !d.isAfter(dateFinValidite));

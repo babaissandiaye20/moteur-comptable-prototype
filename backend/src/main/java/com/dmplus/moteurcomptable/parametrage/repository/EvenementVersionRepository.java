@@ -13,4 +13,12 @@ public interface EvenementVersionRepository extends JpaRepository<EvenementVersi
 
     @Query("select coalesce(max(v.numeroVersion), 0) from EvenementVersion v where v.idEvenement = ?1")
     int dernierNumero(Long idEvenement);
+
+    /** Nombre d'écritures produites avec cette version (requête SQL : le paramétrage ne dépend pas du module écriture). */
+    @Query(value = "select count(*) from mc_ecriture_comptable where id_evenement_version = ?1", nativeQuery = true)
+    long nombreEcritures(Long idVersion);
+
+    /** Date comptable de la dernière écriture produite avec cette version. */
+    @Query(value = "select max(date_comptable) from mc_ecriture_comptable where id_evenement_version = ?1", nativeQuery = true)
+    java.time.LocalDate derniereDateComptable(Long idVersion);
 }

@@ -176,6 +176,34 @@ class ParcoursModeleLeadTest {
         assertThat(ecritures.generer(demande(DEBUT, Map.of("TIRAGE", BigDecimal.TEN), "SIGAP-42"))).hasSize(1);
     }
 
+    @Test
+    void version_active_non_utilisee_se_corrige_mais_pas_une_version_utilisee() {
+        EvenementVersion v = brouillon(DEBUT, null, List.of(ecriture("E", "4711000", "5711000", tirage, "MONTANT")));
+        activer(v);
+        p.transition(v.getId(), "REMETTRE_EN_BROUILLON", "Mauvais compte", "gestionnaire");
+        assertThat(v.getStatut()).isEqualTo(StatutVersion.BROUILLON);
+        p.modifierBrouillon(v.getId(), new VersionDto(dec.getId(), DEBUT, null, null, "gestionnaire",
+                List.of(ecriture("E", "4711000", "5721000", tirage, "MONTANT"))));
+        activer(v);
+        ecritures.generer(demande(DEBUT, Map.of("TIRAGE", BigDecimal.TEN)));
+        assertThatThrownBy(() -> p.transition(v.getId(), "REMETTRE_EN_BROUILLON", null, "gestionnaire"))
+                .isInstanceOf(MoteurException.class).hasFieldOrPropertyWithValue("code", "VERSION_UTILISEE");
+    }
+
+    @Test
+    void date_de_fin_d_une_version_active() {
+        EvenementVersion v = brouillon(DEBUT, null, List.of(ecriture("E", "4711000", "5711000", tirage, "MONTANT")));
+        activer(v);
+        ecritures.generer(demande(LocalDate.of(2026, 11, 15), Map.of("TIRAGE", BigDecimal.TEN)));
+        assertThatThrownBy(() -> p.changerDateFin(v.getId(), LocalDate.of(2026, 11, 1), null, "comptable"))
+                .isInstanceOf(MoteurException.class).hasFieldOrPropertyWithValue("code", "ECRITURES_APRES_FIN");
+        p.changerDateFin(v.getId(), LocalDate.of(2026, 12, 31), "Fin d'exercice", "comptable");
+        assertThat(v.getDateFinValidite()).isEqualTo(LocalDate.of(2026, 12, 31));
+        assertThat(p.historique(v.getId())).extracting(h -> h.getAction()).contains("Date de fin modifiée");
+        p.changerDateFin(v.getId(), null, null, "comptable");
+        assertThat(v.getDateFinValidite()).isNull();
+    }
+
     private EvenementVersion brouillon(LocalDate debut, LocalDate fin, List<DefinitionSaisie> defs) {
         return p.creerVersion(new VersionDto(dec.getId(), debut, fin, null, "gestionnaire", defs));
     }

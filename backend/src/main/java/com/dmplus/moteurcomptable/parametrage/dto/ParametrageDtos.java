@@ -25,5 +25,7 @@ public final class ParametrageDtos {
 
     /** Une étape du circuit : TRANSMETTRE, VERIFIER, REJETER, ACTIVER, EXPIRER, DESACTIVER, REMETTRE_EN_BROUILLON. */
     /** cloturerPrecedente : à l'activation, clore la version active précédente la veille du début de celle-ci. */
+    public record DateFinDto(java.time.LocalDate dateFin, String commentaire, String utilisateur) {}
+
     public record TransitionDto(String action, String commentaire, String utilisateur, Boolean cloturerPrecedente) {}
 }

@@ -319,7 +319,7 @@ function frise(s) {
 }
 
 const FAIT = { TRANSMETTRE: "transmise au comptable", VERIFIER: "vérifiée", REJETER: "rejetée", ACTIVER: "activée : elle produit désormais les écritures",
-  EXPIRER: "expirée", DESACTIVER: "désactivée", REMETTRE_EN_BROUILLON: "remise en brouillon" };
+  EXPIRER: "expirée", DESACTIVER: "désactivée", REMETTRE_EN_BROUILLON: "remise en brouillon : modifiez-la puis transmettez-la de nouveau" };
 const PROCHAINE = {
   BROUILLON: "Étape suivante : le gestionnaire transmet la version au comptable pour vérification.",
   TRANSMIS: "Étape suivante : le comptable vérifie les comptes, ou rejette avec un commentaire.",
@@ -329,8 +329,8 @@ const PROCHAINE = {
 };
 const ACTIONS = {
   BROUILLON: [["TRANSMETTRE", "Transmettre pour vérification"]],
-  TRANSMIS: [["VERIFIER", "Vérifier"], ["REJETER", "Rejeter"]],
-  VERIFIE: [["ACTIVER", "Activer"], ["REJETER", "Rejeter"]],
+  TRANSMIS: [["VERIFIER", "Vérifier"], ["REJETER", "Rejeter"], ["REMETTRE_EN_BROUILLON", "Retirer pour correction"]],
+  VERIFIE: [["ACTIVER", "Activer"], ["REJETER", "Rejeter"], ["REMETTRE_EN_BROUILLON", "Retirer pour correction"]],
   ACTIF: [["EXPIRER", "Expirer"], ["DESACTIVER", "Désactiver"]],
   REJETE: [["REMETTRE_EN_BROUILLON", "Remettre en brouillon"]],
 };
@@ -358,7 +358,9 @@ function detailVersion(v) {
   const veille = (() => { const d = new Date(v.dateDebutValidite + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() - 1); return d.toISOString().slice(0, 10); })();
   const precedente = v.statut === "VERIFIE" ? param.versions.find((x) => x.idEvenement === v.idEvenement && x.id !== v.id && x.statut === "ACTIF"
     && x.dateDebutValidite < v.dateDebutValidite && (!x.dateFinValidite || x.dateFinValidite >= v.dateDebutValidite)) : null;
-  const transitions = (ACTIONS[v.statut] || []).map(([action, libelle]) => bouton(
+  const nbEcritures = ecritures.filter((x) => x.idEvenementVersion === v.id).length;
+  const actions = [...(ACTIONS[v.statut] || []), ...(v.statut === "ACTIF" && nbEcritures === 0 ? [["REMETTRE_EN_BROUILLON", "Remettre en brouillon pour corriger"]] : [])];
+  const transitions = actions.map(([action, libelle]) => bouton(
     action === "ACTIVER" && precedente ? `Activer · la v${precedente.numeroVersion} s’arrête le ${dateFr(veille)}` : libelle, async () => {
     if (action === "EXPIRER" && !confirm(`Expirer la version ${v.numeroVersion} ?\n\nElle cesse de s’appliquer après le ${dateFr(v.dateFinValidite ?? aujourdhui())}. `
       + "Les opérations datées après seront refusées tant qu’aucune autre version n’est active.\n\nPour changer de règle, préférez « Nouvelle version » : l’ancienne s’arrêtera d’elle-même la veille.")) return;
@@ -368,8 +370,21 @@ function detailVersion(v) {
         cloturerPrecedente: action === "ACTIVER" && !!precedente });
       message(`Version ${v.numeroVersion} ${FAIT[action]}.`);
       await chargerParametrage();
+      if (action === "REMETTRE_EN_BROUILLON") { const maj = param.versions.find((x) => x.id === v.id); if (maj) modifierBrouillon(maj); }
     } catch (err) { message(err.message, false); }
-  }, action === "REJETER" || action === "DESACTIVER" ? "tiny red" : action === "EXPIRER" ? "tiny" : "tiny primary"));
+  }, action === "REJETER" || action === "DESACTIVER" ? "tiny red" : action === "EXPIRER" || action === "REMETTRE_EN_BROUILLON" ? "tiny" : "tiny primary"));
+  const champFin = el("input", { type: "date", value: v.dateFinValidite ?? "", "aria-label": "Date de fin de validité" });
+  const dateFin = v.statut === "ACTIF" ? el("div", { class: "date-fin" },
+    el("label", {}, "Date de fin de validité", champFin),
+    bouton("Enregistrer la date de fin", async () => {
+      try {
+        await api(`/api/parametrage/versions/${v.id}/date-fin`, { method: "PUT",
+          body: JSON.stringify({ dateFin: champFin.value || null, commentaire: commentaire.value, utilisateur: utilisateur() }) });
+        message(champFin.value ? `Version ${v.numeroVersion} : appliquée jusqu’au ${dateFr(champFin.value)} inclus.` : `Version ${v.numeroVersion} : sans date de fin.`);
+        await chargerParametrage();
+      } catch (err) { message(err.message, false); }
+    }, "tiny"),
+    el("span", { class: "small muted" }, "Vide = sans fin. Elle ne peut pas être avant une écriture déjà produite.")) : "";
   const outils = [];
   if (v.statut === "BROUILLON") {
     outils.push(bouton("Modifier", () => modifierBrouillon(v), "tiny"), bouton("Supprimer", async () => {
@@ -402,11 +417,15 @@ function detailVersion(v) {
         transitions.length ? el("div", { class: "circuit" }, el("b", { class: "small" }, "Circuit de validation"),
           el("div", { class: "small muted" }, PROCHAINE[v.statut] ?? ""),
           v.statut === "ACTIF" ? el("ul", { class: "choix-actif small" },
-            el("li", {}, el("b", {}, "Changer les comptes ou les montants : "), "« ＋ Nouvelle version à partir de celle-ci » (en haut). Elle reprend ces lignes, vous les modifiez, et à son activation celle-ci s’arrête la veille de sa date de début."),
+            nbEcritures === 0
+              ? el("li", {}, el("b", {}, "Corriger une erreur : "), "« Remettre en brouillon pour corriger ». Possible tant que la version n’a produit aucune écriture ; elle repasse ensuite par le circuit.")
+              : el("li", {}, el("b", {}, "Corriger : "), `impossible, elle a déjà produit ${nbEcritures} écriture(s). Créez une nouvelle version.`),
+            el("li", {}, el("b", {}, "Changer les comptes à partir d’une date : "), "« ＋ Nouvelle version à partir de celle-ci » (en haut). Elle reprend ces lignes ; à son activation, celle-ci s’arrête la veille."),
+            el("li", {}, el("b", {}, "Limiter la période : "), "fixez une date de fin ci-dessous."),
             el("li", {}, el("b", {}, "Expirer : "), "la règle s’arrête aujourd’hui sans remplaçante. Les opérations datées après seront refusées."),
             el("li", {}, el("b", {}, "Désactiver : "), "la règle ne produit plus rien, même pour ses dates passées (version saisie par erreur).")) : "",
           precedente ? el("div", { class: "small", style: "margin:6px 0" }, `La version ${precedente.numeroVersion} est active sur la même période. En activant, elle reste appliquée jusqu’au ${dateFr(veille)} inclus, puis la version ${v.numeroVersion} prend le relais : pas de trou, et les opérations antérieures gardent leur règle.`) : "",
-          commentaire, el("div", { class: "row-actions" }, transitions))
+          commentaire, el("div", { class: "row-actions" }, transitions), dateFin)
           : el("div", { class: "hint" }, "Cette version est terminée : elle reste consultable avec ses écritures."),
         ...section("meta", "Informations de la version", meta),
         ...definitions),

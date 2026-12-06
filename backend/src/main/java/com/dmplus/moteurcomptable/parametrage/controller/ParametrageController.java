@@ -3,6 +3,7 @@ package com.dmplus.moteurcomptable.parametrage.controller;
 import com.dmplus.moteurcomptable.parametrage.dto.ParametrageDtos.EvenementDto;
 import com.dmplus.moteurcomptable.parametrage.dto.ParametrageDtos.SourceValeurDto;
 import com.dmplus.moteurcomptable.parametrage.dto.ParametrageDtos.StatutDto;
+import com.dmplus.moteurcomptable.parametrage.dto.ParametrageDtos.DateFinDto;
 import com.dmplus.moteurcomptable.parametrage.dto.ParametrageDtos.TransitionDto;
 import com.dmplus.moteurcomptable.parametrage.dto.ParametrageDtos.TypeEvenementDto;
 import com.dmplus.moteurcomptable.parametrage.dto.ParametrageDtos.VersionDto;
@@ -96,6 +97,11 @@ public class ParametrageController {
     @PostMapping("/versions/{id}/transition")
     public EvenementVersion transition(@PathVariable Long id, @RequestBody TransitionDto d) {
         return service.transition(id, d.action(), d.commentaire(), d.utilisateur(), Boolean.TRUE.equals(d.cloturerPrecedente()));
+    }
+
+    @PutMapping("/versions/{id}/date-fin")
+    public EvenementVersion changerDateFin(@PathVariable Long id, @RequestBody DateFinDto d) {
+        return service.changerDateFin(id, d.dateFin(), d.commentaire(), d.utilisateur());
     }
 
     @GetMapping("/versions/{id}/historique")
