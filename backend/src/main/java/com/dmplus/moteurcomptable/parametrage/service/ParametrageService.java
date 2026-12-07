@@ -3,20 +3,24 @@ package com.dmplus.moteurcomptable.parametrage.service;
 import com.dmplus.moteurcomptable.parametrage.dto.ParametrageDtos.DefinitionSaisie;
 import com.dmplus.moteurcomptable.parametrage.dto.ParametrageDtos.MouvementSaisi;
 import com.dmplus.moteurcomptable.parametrage.dto.ParametrageDtos.VersionDto;
+import com.dmplus.moteurcomptable.parametrage.entity.Compte;
 import com.dmplus.moteurcomptable.parametrage.entity.DefinitionEcriture;
 import com.dmplus.moteurcomptable.parametrage.entity.DefinitionMouvement;
 import com.dmplus.moteurcomptable.parametrage.entity.Evenement;
 import com.dmplus.moteurcomptable.parametrage.entity.EvenementVersion;
 import com.dmplus.moteurcomptable.parametrage.entity.HistoriqueValidation;
+import com.dmplus.moteurcomptable.parametrage.entity.Journal;
+import com.dmplus.moteurcomptable.parametrage.entity.Rubrique;
 import com.dmplus.moteurcomptable.parametrage.entity.SourceValeur;
 import com.dmplus.moteurcomptable.parametrage.entity.StatutReferentiel;
 import com.dmplus.moteurcomptable.parametrage.entity.StatutVersion;
-import com.dmplus.moteurcomptable.parametrage.entity.TypeEvenement;
+import com.dmplus.moteurcomptable.parametrage.repository.CompteRepository;
 import com.dmplus.moteurcomptable.parametrage.repository.EvenementRepository;
 import com.dmplus.moteurcomptable.parametrage.repository.EvenementVersionRepository;
 import com.dmplus.moteurcomptable.parametrage.repository.HistoriqueValidationRepository;
+import com.dmplus.moteurcomptable.parametrage.repository.JournalRepository;
+import com.dmplus.moteurcomptable.parametrage.repository.RubriqueRepository;
 import com.dmplus.moteurcomptable.parametrage.repository.SourceValeurRepository;
-import com.dmplus.moteurcomptable.parametrage.repository.TypeEvenementRepository;
 import com.dmplus.moteurcomptable.shared.entity.Sens;
 import com.dmplus.moteurcomptable.shared.exception.MoteurException;
 import com.dmplus.moteurcomptable.shared.service.Formule;
@@ -26,12 +30,15 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 /**
- * Le paramétrage du modèle du lead : type d'événement → événement → version datée → définitions d'écriture → mouvements.
+ * Le paramétrage du modèle du lead : rubrique (récursive) → événement → version datée → définitions d'écriture → mouvements.
  * Les contrôles listés en fin de son script SQL sont faits ici, dans une transaction.
  */
 @Service
@@ -42,59 +49,129 @@ public class ParametrageService {
     private static final Pattern COMPTE = Pattern.compile("^[A-Z0-9_]{1,40}$");
     private static final Pattern DEVISE = Pattern.compile("^[A-Z]{2,5}$");
 
-    private final TypeEvenementRepository types;
+    private final RubriqueRepository rubriques;
     private final EvenementRepository evenements;
     private final SourceValeurRepository sources;
     private final EvenementVersionRepository versions;
     private final HistoriqueValidationRepository historique;
+    private final CompteRepository comptes;
+    private final JournalRepository journaux;
 
-    public ParametrageService(TypeEvenementRepository types, EvenementRepository evenements,
+    public ParametrageService(RubriqueRepository rubriques, EvenementRepository evenements,
                               SourceValeurRepository sources, EvenementVersionRepository versions,
-                              HistoriqueValidationRepository historique) {
-        this.types = types;
+                              HistoriqueValidationRepository historique, CompteRepository comptes,
+                              JournalRepository journaux) {
+        this.rubriques = rubriques;
         this.evenements = evenements;
         this.sources = sources;
         this.versions = versions;
         this.historique = historique;
+        this.comptes = comptes;
+        this.journaux = journaux;
     }
 
     // ---------- Référentiels ----------
 
-    public TypeEvenement creerType(String code, String libelle, String description) {
-        String c = code(code, 40);
-        if (types.existsByCode(c)) {
-            throw new MoteurException("DEJA_EXISTANT", "Le type d'événement " + c + " existe déjà");
-        }
-        return types.save(new TypeEvenement(c, libelle(libelle), texte(description)));
+    public Rubrique creerRubrique(String code, String libelle, String description) {
+        return creerRubrique(null, code, libelle, description, null);
     }
 
-    public Evenement creerEvenement(Long idType, String code, String libelle, String description) {
-        TypeEvenement type = types.findById(idType == null ? -1 : idType)
-                .orElseThrow(() -> new MoteurException("TYPE_INCONNU", "Choisissez un type d'événement existant"));
-        if (type.getStatut() != StatutReferentiel.ACTIF) {
-            throw new MoteurException("TYPE_INACTIF", "Le type " + type.getCode() + " est inactif");
+    /**
+     * Une rubrique de premier niveau (idParent vide) ou une sous-rubrique, sans limite de profondeur.
+     * Les événements restent au dernier niveau : si le parent en porte, ils descendent dans la nouvelle sous-rubrique.
+     */
+    public Rubrique creerRubrique(Long idParent, String code, String libelle, String description, List<Long> idJournaux) {
+        if (idParent != null) {
+            Rubrique parent = rubrique(idParent);
+            if (parent.getStatut() != StatutReferentiel.ACTIF) {
+                throw new MoteurException("RUBRIQUE_INACTIVE", "La rubrique " + parent.getCode() + " est inactive");
+            }
+        }
+        String c = code(code, 40);
+        if (rubriques.existsByCode(c)) {
+            throw new MoteurException("DEJA_EXISTANT", "La rubrique " + c + " existe déjà");
+        }
+        Rubrique r = new Rubrique(idParent, c, libelle(libelle), texte(description));
+        r.remplacerJournaux(journauxActifs(idJournaux));
+        r = rubriques.save(r);
+        if (idParent != null) {
+            // Les journaux du parent restent valables pour ces événements : la sous-rubrique en hérite.
+            for (Evenement e : evenements.findByIdRubrique(idParent)) {
+                e.rattacherA(r.getId());
+            }
+        }
+        return r;
+    }
+
+    /** Les journaux où la rubrique apparaît (un journal peut servir à plusieurs rubriques). */
+    public Rubrique journauxRubrique(Long id, List<Long> idJournaux) {
+        Rubrique r = rubrique(id);
+        r.remplacerJournaux(journauxActifs(idJournaux));
+        return r;
+    }
+
+    /** Un événement se rattache à une rubrique du dernier niveau : c'est elle qui sert au paramétrage. */
+    public Evenement creerEvenement(Long idRubrique, String code, String libelle, String description) {
+        Rubrique r = rubrique(idRubrique);
+        if (r.getStatut() != StatutReferentiel.ACTIF) {
+            throw new MoteurException("RUBRIQUE_INACTIVE", "La rubrique " + r.getCode() + " est inactive");
+        }
+        if (rubriques.existsByIdParent(r.getId())) {
+            throw new MoteurException("RUBRIQUE_NON_FINALE", "La rubrique " + r.getCode()
+                    + " a des sous-rubriques : rattachez l'événement à une rubrique du dernier niveau");
         }
         String c = code(code, 60);
         if (evenements.existsByCode(c)) {
             throw new MoteurException("DEJA_EXISTANT", "L'événement " + c + " existe déjà");
         }
-        return evenements.save(new Evenement(type.getId(), c, libelle(libelle), texte(description)));
+        return evenements.save(new Evenement(r.getId(), c, libelle(libelle), texte(description)));
     }
 
-    /** Un montant que l'événement fournit. Le code est ce que l'application source envoie (TIRAGE, INTERETS…). */
-    public SourceValeur creerSource(Long idEvenement, String code, String libelle, String description) {
-        Evenement e = evenement(idEvenement);
-        String c = code(code, 80);
-        if (sources.existsByIdEvenementAndCode(e.getId(), c)) {
-            throw new MoteurException("DEJA_EXISTANT", "L'événement " + e.getCode() + " a déjà la source " + c);
+    /** Un compte du référentiel. Le paramétrage choisit librement ses comptes parmi les comptes actifs. */
+    public Compte creerCompte(String numero, String libelle) {
+        String n = numero == null ? "" : numero.trim().toUpperCase();
+        if (!COMPTE.matcher(n).matches()) {
+            throw new MoteurException("COMPTE_INVALIDE", "Numéro de compte « " + numero + " » invalide : chiffres, lettres et _, 40 caractères au plus");
         }
-        return sources.save(new SourceValeur(e.getId(), c, libelle(libelle), texte(description)));
+        if (comptes.existsByNumero(n)) {
+            throw new MoteurException("DEJA_EXISTANT", "Le compte " + n + " existe déjà");
+        }
+        return comptes.save(new Compte(n, libelle(libelle)));
     }
 
-    public TypeEvenement statutType(Long id, StatutReferentiel s) {
-        TypeEvenement t = types.findById(id).orElseThrow(() -> new MoteurException("TYPE_INCONNU", "Type " + id + " introuvable"));
-        t.changerStatut(statut(s));
-        return t;
+    public Journal creerJournal(String code, String libelle) {
+        String c = code(code, 20);
+        if (journaux.existsByCode(c)) {
+            throw new MoteurException("DEJA_EXISTANT", "Le journal " + c + " existe déjà");
+        }
+        return journaux.save(new Journal(c, libelle(libelle)));
+    }
+
+    /** Une source du catalogue global. Le code est ce que l'application source envoie (TIRAGE, INTERETS…). */
+    public SourceValeur creerSource(String code, String libelle, String description) {
+        String c = code(code, 80);
+        if (sources.existsByCode(c)) {
+            throw new MoteurException("DEJA_EXISTANT", "La source " + c + " existe déjà dans le catalogue");
+        }
+        return sources.save(new SourceValeur(c, libelle(libelle), texte(description)));
+    }
+
+    public Rubrique statutRubrique(Long id, StatutReferentiel s) {
+        Rubrique r = rubrique(id);
+        r.changerStatut(statut(s));
+        return r;
+    }
+
+    public Compte statutCompte(Long id, StatutReferentiel s) {
+        Compte c = comptes.findById(id).orElseThrow(() -> new MoteurException("COMPTE_INCONNU", "Compte " + id + " introuvable"));
+        c.changerStatut(statut(s));
+        return c;
+    }
+
+    public Journal statutJournal(Long id, StatutReferentiel s) {
+        Journal j = journaux.findById(id).orElseThrow(() -> new MoteurException("JOURNAL_INCONNU", "Journal " + id + " introuvable"));
+        j.changerStatut(statut(s));
+        return j;
     }
 
     public Evenement statutEvenement(Long id, StatutReferentiel s) {
@@ -247,12 +324,13 @@ public class ParametrageService {
 
     @Transactional(readOnly = true)
     public Vue tout() {
-        return new Vue(types.findAllByOrderByCodeAsc(), evenements.findAllByOrderByCodeAsc(),
-                sources.findAllByOrderByIdEvenementAscCodeAsc(), versions.findAllByOrderByIdEvenementAscNumeroVersionDesc());
+        return new Vue(rubriques.findAllByOrderByCodeAsc(), evenements.findAllByOrderByCodeAsc(),
+                sources.findAllByOrderByCodeAsc(), versions.findAllByOrderByIdEvenementAscNumeroVersionDesc(),
+                comptes.findAllByOrderByNumeroAsc(), journaux.findAllByOrderByCodeAsc());
     }
 
-    public record Vue(List<TypeEvenement> types, List<Evenement> evenements, List<SourceValeur> sources,
-                      List<EvenementVersion> versions) {
+    public record Vue(List<Rubrique> rubriques, List<Evenement> evenements, List<SourceValeur> sources,
+                      List<EvenementVersion> versions, List<Compte> comptes, List<Journal> journaux) {
     }
 
     // ---------- Contrôles ----------
@@ -266,7 +344,7 @@ public class ParametrageService {
             String lib = ds.libelle() == null || ds.libelle().isBlank() ? "Écriture " + ordre : ds.libelle().trim();
             DefinitionEcriture def = new DefinitionEcriture(
                     "EC_" + e.getCode() + "_V" + v.getNumeroVersion() + "_" + ordre,
-                    lib, ordre);
+                    lib, ordre, journalDeLaRubrique(ds.idJournal(), e, lib));
             int ligne = 1;
             for (MouvementSaisi m : ds.mouvements() == null ? List.<MouvementSaisi>of() : ds.mouvements()) {
                 String ou = "« " + lib + " », ligne " + ligne;
@@ -291,7 +369,7 @@ public class ParametrageService {
     }
 
     /**
-     * Chaque écriture : au moins deux mouvements, des sources de cet événement, et l'équilibre garanti
+     * Chaque écriture : au moins deux mouvements, des sources actives du catalogue, et l'équilibre garanti
      * pour chaque source et chaque devise (somme des coefficients au débit = au crédit).
      */
     private void controlerContenu(EvenementVersion v, Evenement e) {
@@ -304,14 +382,15 @@ public class ParametrageService {
             }
             Map<String, BigDecimal> ecart = new HashMap<>();
             for (DefinitionMouvement m : d.getMouvements()) {
+                Compte compte = comptes.findByNumero(m.getCompteGeneral()).orElseThrow(() -> new MoteurException("COMPTE_INCONNU",
+                        "« " + d.getLibelle() + " », ligne " + m.getNumeroLigne() + " : le compte " + m.getCompteGeneral()
+                                + " n'existe pas dans le référentiel des comptes"));
+                if (compte.getStatut() != StatutReferentiel.ACTIF) {
+                    throw new MoteurException("COMPTE_INACTIF", "Le compte " + compte.getNumero() + " est inactif");
+                }
                 SourceValeur s = sources.findById(m.getIdSourceValeur() == null ? -1 : m.getIdSourceValeur())
                         .orElseThrow(() -> new MoteurException("SOURCE_INCONNUE",
                                 "« " + d.getLibelle() + " », ligne " + m.getNumeroLigne() + " : choisissez la source du montant"));
-                if (!s.getIdEvenement().equals(e.getId())) {
-                    throw new MoteurException("SOURCE_AUTRE_EVENEMENT",
-                            "« " + d.getLibelle() + " », ligne " + m.getNumeroLigne() + " : la source " + s.getCode()
-                                    + " appartient à un autre événement");
-                }
                 if (s.getStatut() != StatutReferentiel.ACTIF) {
                     throw new MoteurException("SOURCE_INACTIVE", "La source " + s.getCode() + " est inactive");
                 }
@@ -338,6 +417,46 @@ public class ParametrageService {
             case DESACTIVE -> "Désactivation";
             case BROUILLON -> "Remise en brouillon pour correction";
         };
+    }
+
+    /** Le journal choisi doit être actif et rattaché à la rubrique de l'événement ou à l'une de ses rubriques parentes. */
+    private Long journalDeLaRubrique(Long idJournal, Evenement e, String ou) {
+        if (idJournal == null) {
+            return null;
+        }
+        Journal j = journaux.findById(idJournal)
+                .orElseThrow(() -> new MoteurException("JOURNAL_INCONNU", "« " + ou + " » : journal " + idJournal + " introuvable"));
+        if (j.getStatut() != StatutReferentiel.ACTIF) {
+            throw new MoteurException("JOURNAL_INACTIF", "Le journal " + j.getCode() + " est inactif");
+        }
+        Set<Long> vus = new HashSet<>();
+        for (Long id = e.getIdRubrique(); id != null && vus.add(id); ) {
+            Rubrique r = rubrique(id);
+            if (r.getIdJournaux().contains(j.getId())) {
+                return j.getId();
+            }
+            id = r.getIdParent();
+        }
+        throw new MoteurException("JOURNAL_HORS_RUBRIQUE", "« " + ou + " » : le journal " + j.getCode()
+                + " n'est pas rattaché à la rubrique de l'événement " + e.getCode());
+    }
+
+    private Set<Long> journauxActifs(List<Long> ids) {
+        Set<Long> res = new LinkedHashSet<>();
+        for (Long id : ids == null ? List.<Long>of() : ids) {
+            Journal j = journaux.findById(id == null ? -1 : id)
+                    .orElseThrow(() -> new MoteurException("JOURNAL_INCONNU", "Journal " + id + " introuvable"));
+            if (j.getStatut() != StatutReferentiel.ACTIF) {
+                throw new MoteurException("JOURNAL_INACTIF", "Le journal " + j.getCode() + " est inactif");
+            }
+            res.add(j.getId());
+        }
+        return res;
+    }
+
+    private Rubrique rubrique(Long id) {
+        return rubriques.findById(id == null ? -1 : id)
+                .orElseThrow(() -> new MoteurException("RUBRIQUE_INCONNUE", "Choisissez une rubrique existante"));
     }
 
     private Evenement evenement(Long id) {

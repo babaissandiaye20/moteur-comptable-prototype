@@ -15,6 +15,7 @@ import com.dmplus.moteurcomptable.parametrage.entity.StatutReferentiel;
 import com.dmplus.moteurcomptable.parametrage.entity.StatutVersion;
 import com.dmplus.moteurcomptable.parametrage.repository.EvenementRepository;
 import com.dmplus.moteurcomptable.parametrage.repository.EvenementVersionRepository;
+import com.dmplus.moteurcomptable.parametrage.repository.JournalRepository;
 import com.dmplus.moteurcomptable.parametrage.repository.SourceValeurRepository;
 import com.dmplus.moteurcomptable.shared.entity.Sens;
 import com.dmplus.moteurcomptable.shared.exception.MoteurException;
@@ -43,13 +44,15 @@ public class EcritureService {
     private final EvenementVersionRepository versions;
     private final SourceValeurRepository sources;
     private final EcritureComptableRepository ecritures;
+    private final JournalRepository journaux;
 
     public EcritureService(EvenementRepository evenements, EvenementVersionRepository versions,
-                           SourceValeurRepository sources, EcritureComptableRepository ecritures) {
+                           SourceValeurRepository sources, EcritureComptableRepository ecritures, JournalRepository journaux) {
         this.evenements = evenements;
         this.versions = versions;
         this.sources = sources;
         this.ecritures = ecritures;
+        this.journaux = journaux;
     }
 
     public List<EcritureDto> generer(DemandeGenerationDto d) {
@@ -115,6 +118,9 @@ public class EcritureService {
                     texte(d.applicationSource()), texte(d.referenceOperationSource()), d.dateComptable(), d.dateValeur(),
                     texte(d.libelle()) == null ? def.getLibelle() : d.libelle().trim(),
                     montantSource, lignes.getFirst().getCodeDevise(), auteur);
+            if (def.getIdJournal() != null) {
+                ec.rangerDansJournal(journaux.findById(def.getIdJournal()).orElseThrow().getCode());
+            }
             lignes.forEach(ec::ajouter);
             if (!ec.equilibree()) {
                 throw new MoteurException("ECRITURE_DESEQUILIBREE",
@@ -165,7 +171,7 @@ public class EcritureService {
                 .map(DefinitionEcriture::getLibelle).findFirst().orElse(null);
         BigDecimal debit = ec.getMouvements().stream().map(MouvementComptable::getMontantDebit).reduce(BigDecimal.ZERO, BigDecimal::add);
         BigDecimal credit = ec.getMouvements().stream().map(MouvementComptable::getMontantCredit).reduce(BigDecimal.ZERO, BigDecimal::add);
-        return new EcritureDto(ec.getId(), ec.getReference(), e == null ? null : e.getCode(), e == null ? null : e.getLibelle(),
+        return new EcritureDto(ec.getId(), ec.getReference(), ec.getCodeJournal(), e == null ? null : e.getCode(), e == null ? null : e.getLibelle(),
                 ec.getIdEvenementVersion(), v == null ? 0 : v.getNumeroVersion(), ec.getIdDefinitionEcriture(), libDef,
                 ec.getApplicationSource(), ec.getReferenceOperationSource(), ec.getDateComptable(), ec.getDateValeur(),
                 ec.getLibelle(), ec.getMontantSource(), ec.getCodeDevise(), ec.getStatut().name(),

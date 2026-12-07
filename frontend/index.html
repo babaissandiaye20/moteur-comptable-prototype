@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Moteur comptable · prototype</title>
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="styles.css?v=lead9">
+  <link rel="stylesheet" href="styles.css?v=lead18">
 </head>
 <body>
 <div class="app">
@@ -15,7 +15,10 @@
     <div class="navhead">TABLEAU DE BORD</div>
     <button class="nav" data-page="accueil"><span class="symbol">◫</span><span class="nav-label">Vue d’ensemble</span></button>
     <div class="navhead">PARAMÉTRAGE</div>
-    <button class="nav" data-page="types"><span class="symbol">▦</span><span class="nav-label">Types d’évènements</span></button>
+    <button class="nav" data-page="rubriques"><span class="symbol">▦</span><span class="nav-label">Rubriques</span></button>
+    <button class="nav" data-page="comptes"><span class="symbol">#</span><span class="nav-label">Comptes</span></button>
+    <button class="nav" data-page="journaux"><span class="symbol">☰</span><span class="nav-label">Journaux</span></button>
+    <button class="nav" data-page="sources"><span class="symbol">◈</span><span class="nav-label">Sources de valeur</span></button>
     <button class="nav active" data-page="setup"><span class="symbol">◇</span><span class="nav-label">Évènements &amp; schémas</span></button>
     <div class="navhead">OPÉRATIONS COMPTABLES</div>
     <button class="nav" data-page="ecritures"><span class="symbol">▣</span><span class="nav-label">Écritures comptables</span></button>
@@ -55,7 +58,7 @@
       </div>
       <div class="panel"><div class="panel-head"><span>Chaîne de comptabilisation</span></div>
         <div class="pad">
-          <div class="flow"><span>Type d’évènement</span><b>→</b><span>Évènement</span><b>→</b><span>Version</span><b>→</b><span>Définition d’écriture</span><b>→</b><span>Mouvements</span><b>→</b><span>Écriture générée</span></div>
+          <div class="flow"><span>Rubrique</span><b>→</b><span>Évènement</span><b>→</b><span>Version</span><b>→</b><span>Définition d’écriture</span><b>→</b><span>Mouvements</span><b>→</b><span>Écriture générée</span></div>
           <div class="hint" style="margin-top:15px">Les versions permettent de conserver l’historique des règles. Lors de la génération, le moteur applique la version active à la date comptable et contrôle l’équilibre des mouvements.</div>
         </div>
       </div>
@@ -65,19 +68,46 @@
       <button type="button" class="btn primary" data-generer>＋ Simuler une écriture</button>
     </section>
 
-    <!-- =================== TYPES D'ÉVÈNEMENTS =================== -->
-    <section id="types" class="page" hidden>
-      <div class="hint lexique">Un <b>type d’évènement</b> est une simple famille de classement (FMI, Immobilisations, Trésorerie…). Vous en créez rarement. Les règles comptables ne se saisissent pas ici, mais dans <b>Évènements &amp; schémas</b>.</div>
-      <div class="toolbar"><span></span><button type="button" class="btn primary" id="b-nouveau-type">＋ Ajouter un type</button></div>
-      <div class="panel"><div class="panel-head"><span>Référentiel</span></div>
-        <div class="table-scroll"><table><thead><tr><th>Code</th><th>Libellé</th><th>Évènements</th><th>Statut</th><th>Actions</th></tr></thead><tbody id="t-types"></tbody></table></div>
+    <!-- =================== RUBRIQUES (ex-types d'évènements, récursives) =================== -->
+    <section id="rubriques" class="page" hidden>
+      <div class="hint lexique">Une <b>rubrique</b> classe les évènements, sur plusieurs niveaux si besoin : <i>Valeur d’acquisition › Valeur d’acquisition d’obligations › Obligations d’État</i>. <b>Pas de limite de niveaux. Seul le dernier niveau reçoit des évènements</b> et sert au paramétrage. Une rubrique peut apparaître dans plusieurs <b>journaux</b>.</div>
+      <div class="toolbar"><span></span><button type="button" class="btn primary" id="b-nouvelle-rubrique">＋ Ajouter une rubrique</button></div>
+      <div class="panel"><div class="panel-head between"><span>Arbre des rubriques</span><span class="row-actions"><button type="button" class="btn link" id="r-tout-ouvrir">Tout déplier</button><button type="button" class="btn link" id="r-tout-fermer">Tout replier</button></span></div>
+        <div class="table-scroll"><table><thead><tr><th>Code</th><th>Libellé</th><th>Niveau</th><th>Journaux</th><th>Évènements</th><th>Statut</th><th>Actions</th></tr></thead><tbody id="t-rubriques"></tbody></table></div>
+      </div>
+    </section>
+
+    <!-- =================== COMPTES (référentiel) =================== -->
+    <section id="comptes" class="page" hidden>
+      <div class="hint lexique">Le <b>référentiel des comptes</b>. Chaque ligne d’une version choisit son compte dans cette liste (choix libre, pas de mapping imposé). Un compte n’est jamais supprimé : on le désactive.</div>
+      <div class="toolbar"><span></span><button type="button" class="btn primary" id="b-nouveau-compte">＋ Ajouter un compte</button></div>
+      <div class="panel"><div class="panel-head"><span>Référentiel des comptes</span></div>
+        <div class="table-scroll"><table><thead><tr><th>Numéro</th><th>Libellé</th><th>Utilisé par</th><th>Statut</th><th>Actions</th></tr></thead><tbody id="t-comptes"></tbody></table></div>
+      </div>
+    </section>
+
+    <!-- =================== JOURNAUX =================== -->
+    <section id="journaux" class="page" hidden>
+      <div class="hint lexique">Le <b>journal</b> où l’écriture est rangée : JPL (placements), JRV (revenus), JIN (inventaire), SIT (situation)… On rattache chaque journal à une ou plusieurs <b>rubriques</b> (menu « Rubriques », bouton « Journaux »), puis chaque écriture d’une version choisit son journal.</div>
+      <div class="toolbar"><span></span><button type="button" class="btn primary" id="b-nouveau-journal">＋ Ajouter un journal</button></div>
+      <div class="panel"><div class="panel-head"><span>Journaux</span></div>
+        <div class="table-scroll"><table><thead><tr><th>Code</th><th>Libellé</th><th>Rubriques</th><th>Statut</th><th>Actions</th></tr></thead><tbody id="t-journaux"></tbody></table></div>
+      </div>
+    </section>
+
+    <!-- =================== SOURCES DE VALEUR (catalogue global) =================== -->
+    <section id="sources" class="page" hidden>
+      <div class="hint lexique">Une <b>source de valeur</b> est un montant nommé : TIRAGE, COMMISSIONS, INTERETS… <b>Le catalogue est commun à tous les évènements</b> : on crée la source une fois, puis chaque version la choisit pour ses lignes. L’application source envoie chaque montant sous ce code.</div>
+      <div class="toolbar"><span></span><button type="button" class="btn primary" id="b-nouvelle-source">＋ Ajouter une source</button></div>
+      <div class="panel"><div class="panel-head"><span>Catalogue des sources</span></div>
+        <div class="table-scroll"><table><thead><tr><th>Code</th><th>Libellé</th><th>Utilisée par</th><th>Statut</th><th>Actions</th></tr></thead><tbody id="t-sources"></tbody></table></div>
       </div>
     </section>
 
     <!-- =================== ÉVÈNEMENTS & SCHÉMAS =================== -->
     <section id="setup" class="page">
       <div class="type-select-row">
-        <label for="v-type">Type d’évènement</label>
+        <label for="v-type">Rubrique</label>
         <select id="v-type"></select>
         <button type="button" class="btn primary" id="b-nouvel-evenement">＋ Nouvel évènement</button>
       </div>
@@ -85,8 +115,7 @@
         <div class="between"><b>Comment paramétrer un évènement</b><button type="button" class="btn link" id="masquer-lexique">Masquer</button></div>
         <ol class="lexique-liste">
           <li><b>Évènement</b> : le fait que l’application envoie au moteur, par ex. « Décaissement d’un tirage » (DEC_TIR). <i>Créé une seule fois.</i></li>
-          <li><b>Sources de valeur</b> : les montants que l’évènement transporte, par ex. TIRAGE, COMMISSIONS.</li>
-          <li><b>Version</b> : la règle comptable, c’est-à-dire quels comptes débiter et créditer, valable à partir d’une date. <i>On crée une nouvelle version quand la règle change</i> ; l’évènement, lui, ne change pas.</li>
+          <li><b>Version</b> : la règle comptable, c’est-à-dire quels comptes débiter et créditer, valable à partir d’une date. Chaque ligne prend son montant dans une <b>source de valeur</b> du catalogue commun (menu « Sources de valeur »). <i>On crée une nouvelle version quand la règle change</i> ; l’évènement, lui, ne change pas.</li>
           <li><b>Circuit</b> : la version est transmise, vérifiée puis activée. Seule une version active produit des écritures.</li>
         </ol>
       </div>
@@ -193,7 +222,7 @@
   </div>
 </div>
 
-<script src="config.js?v=lead9"></script>
-<script src="app.js?v=lead9"></script>
+<script src="config.js?v=lead18"></script>
+<script src="app.js?v=lead18"></script>
 </body>
 </html>

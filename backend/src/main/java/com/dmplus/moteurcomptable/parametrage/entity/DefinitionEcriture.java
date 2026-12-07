@@ -34,6 +34,8 @@ public class DefinitionEcriture {
     private String libelle;
     @Column(nullable = false)
     private int ordre;
+    @Column(name = "id_journal")
+    private Long idJournal;
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)
     private StatutReferentiel statut = StatutReferentiel.ACTIF;
@@ -47,10 +49,11 @@ public class DefinitionEcriture {
     protected DefinitionEcriture() {
     }
 
-    public DefinitionEcriture(String code, String libelle, int ordre) {
+    public DefinitionEcriture(String code, String libelle, int ordre, Long idJournal) {
         this.code = code;
         this.libelle = libelle;
         this.ordre = ordre;
+        this.idJournal = idJournal;
     }
 
     public void ajouter(DefinitionMouvement m) { mouvements.add(m); }
@@ -59,6 +62,7 @@ public class DefinitionEcriture {
     public String getCode() { return code; }
     public String getLibelle() { return libelle; }
     public int getOrdre() { return ordre; }
+    public Long getIdJournal() { return idJournal; }
     public StatutReferentiel getStatut() { return statut; }
     public List<DefinitionMouvement> getMouvements() { return mouvements; }
 }

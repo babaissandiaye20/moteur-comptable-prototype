@@ -8,6 +8,8 @@ import java.util.Optional;
 
 public interface EvenementRepository extends JpaRepository<Evenement, Long> {
     boolean existsByCode(String code);
+    boolean existsByIdRubrique(Long idRubrique);
+    List<Evenement> findByIdRubrique(Long idRubrique);
     Optional<Evenement> findByCode(String code);
     List<Evenement> findAllByOrderByCodeAsc();
 }

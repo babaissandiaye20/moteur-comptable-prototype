@@ -11,21 +11,18 @@ import jakarta.persistence.Table;
 import jakarta.persistence.UniqueConstraint;
 
 /**
- * Un montant que l'événement fournit (« Montant du tirage », « Montant des intérêts »).
- * Le catalogue est propre à chaque événement : un mouvement ne peut prendre qu'une source de son événement.
+ * Un montant nommé (« Montant du tirage », « Montant des intérêts ») dans le catalogue global des sources de valeur.
+ * Demande du lead : les sources ne dépendent pas d'un évènement, les versions les utilisent directement.
+ * L'application source envoie chaque montant sous ce code.
  */
 @Entity
-@Table(name = "mc_source_valeur", uniqueConstraints = {
-        @UniqueConstraint(name = "uq_mc_source_evenement_code", columnNames = {"id_evenement", "code"}),
-        @UniqueConstraint(name = "uq_mc_source_id_evenement", columnNames = {"id_source_valeur", "id_evenement"})})
+@Table(name = "mc_source_valeur", uniqueConstraints = @UniqueConstraint(name = "uq_mc_source_code", columnNames = "code"))
 public class SourceValeur {
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     @Column(name = "id_source_valeur")
     private Long id;
-    @Column(name = "id_evenement", nullable = false)
-    private Long idEvenement;
     @Column(nullable = false, length = 80)
     private String code;
     @Column(nullable = false, length = 180)
@@ -39,8 +36,7 @@ public class SourceValeur {
     protected SourceValeur() {
     }
 
-    public SourceValeur(Long idEvenement, String code, String libelle, String description) {
-        this.idEvenement = idEvenement;
+    public SourceValeur(String code, String libelle, String description) {
         this.code = code;
         this.libelle = libelle;
         this.description = description;
@@ -49,7 +45,6 @@ public class SourceValeur {
     public void changerStatut(StatutReferentiel s) { this.statut = s; }
 
     public Long getId() { return id; }
-    public Long getIdEvenement() { return idEvenement; }
     public String getCode() { return code; }
     public String getLibelle() { return libelle; }
     public String getDescription() { return description; }

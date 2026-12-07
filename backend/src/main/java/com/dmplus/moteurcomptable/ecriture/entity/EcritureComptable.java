@@ -42,6 +42,8 @@ public class EcritureComptable {
     private Long idEvenementVersion;
     @Column(name = "id_definition_ecriture", nullable = false)
     private Long idDefinitionEcriture;
+    @Column(name = "code_journal", length = 20)
+    private String codeJournal;
     @Column(name = "reference_operation_source", length = 120)
     private String referenceOperationSource;
     @Column(name = "application_source", length = 80)
@@ -94,6 +96,11 @@ public class EcritureComptable {
     }
 
     public void ajouter(MouvementComptable m) { mouvements.add(m); }
+
+    /** Le code du journal est recopié à la génération, comme les comptes. */
+    public void rangerDansJournal(String code) { this.codeJournal = code; }
+
+    public String getCodeJournal() { return codeJournal; }
 
     /** La référence définitive (EC-2026-00001) est posée dès que l'identifiant est connu. */
     public void attribuerReference(String ref) { this.reference = ref; }

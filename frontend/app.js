@@ -51,7 +51,7 @@ function message(texte, ok = true) {
 function el(balise, attrs = {}, ...enfants) {
   const n = document.createElement(balise);
   Object.entries(attrs).forEach(([k, v]) => {
-    if (v === undefined || v === false) return;
+    if (v === undefined || v === null || v === false) return;
     if (k === "class") n.className = v;
     else if (k.startsWith("on")) n[k] = v;
     else n.setAttribute(k, v === true ? "" : v);
@@ -69,10 +69,33 @@ const statut = (s) => el("span", { class: "statut " + s }, LIBELLES_STATUT[s] ||
 const dateFr = (d) => (d ? String(d).slice(0, 10).split("-").reverse().join("-") : "—");
 const dateHeure = (d) => (d ? new Date(d).toLocaleString("fr-FR") : "");
 const aujourdhui = () => new Date().toISOString().slice(0, 10);
-const typeDe = (id) => param?.types.find((t) => t.id === id);
+const rubDe = (id) => param?.rubriques.find((r) => r.id === id);
+// Rubriques récursives (décision du lead) : seul le dernier niveau porte des évènements.
+const enfantsDe = (id) => param.rubriques.filter((r) => r.idParent === id);
+const estFinale = (r) => !param.rubriques.some((x) => x.idParent === r.id);
+function cheminRub(id) {
+  const noms = [], vus = new Set();
+  for (let r = rubDe(id); r && !vus.has(r.id); r = rubDe(r.idParent)) { vus.add(r.id); noms.unshift(r.libelle); }
+  return noms.join(" › ");
+}
+// L'arbre à plat, dans l'ordre parent puis enfants, avec la profondeur.
+function arbreRubriques() {
+  const res = [];
+  const visiter = (r, n) => { res.push([r, n]); enfantsDe(r.id).forEach((x) => visiter(x, n + 1)); };
+  param.rubriques.filter((r) => !r.idParent || !rubDe(r.idParent)).forEach((r) => visiter(r, 0));
+  return res;
+}
+// Journaux permis pour un évènement : ceux de sa rubrique et de ses rubriques parentes.
+function journauxDeRubrique(id) {
+  const ids = new Set(), vus = new Set();
+  for (let r = rubDe(id); r && !vus.has(r.id); r = rubDe(r.idParent)) { vus.add(r.id); r.idJournaux.forEach((j) => ids.add(j)); }
+  return param.journaux.filter((j) => ids.has(j.id) && j.statut === "ACTIF");
+}
+const journalDe = (id) => param?.journaux.find((j) => j.id === id);
 const evtDe = (id) => param?.evenements.find((e) => e.id === id);
 const srcDe = (id) => param?.sources.find((s) => s.id === id);
-const sourcesDe = (idEvt) => param.sources.filter((s) => s.idEvenement === idEvt);
+// Catalogue global des sources de valeur (demande du lead) : partagé par tous les évènements.
+const sourcesActives = () => param.sources.filter((s) => s.statut === "ACTIF");
 const versionsDe = (idEvt) => param.versions.filter((v) => v.idEvenement === idEvt).sort((a, b) => b.numeroVersion - a.numeroVersion);
 const nbMouvements = (v) => v.definitions.reduce((n, d) => n + d.mouvements.length, 0);
 const couvre = (v, d) => d >= v.dateDebutValidite && (!v.dateFinValidite || d <= v.dateFinValidite);
@@ -102,7 +125,10 @@ function coefficient(formule) {
 // ---------- Navigation (menu latéral de la maquette) ----------
 const PAGES = {
   accueil: ["Tableau de bord", "Vue d’ensemble"],
-  types: ["Paramétrage", "Types d’évènements"],
+  rubriques: ["Paramétrage", "Rubriques"],
+  comptes: ["Paramétrage", "Comptes"],
+  journaux: ["Paramétrage", "Journaux"],
+  sources: ["Paramétrage", "Sources de valeur"],
   setup: ["Paramétrage", "Paramétrage des évènements"],
   ecritures: ["Opérations", "Écritures comptables"],
   mouvements: ["Opérations", "Mouvements comptables"],
@@ -125,20 +151,18 @@ $$("[data-aller]").forEach((b) => b.onclick = () => { ecritureChoisie = null; al
 async function chargerParametrage() {
   param = await api("/api/parametrage");
   remplirListes();
-  afficherTypes();
+  afficherRubriques();
+  afficherComptes();
+  afficherJournaux();
+  afficherSources();
   afficherVersions();
   afficherAccueil();
 }
 
 function remplirListes() {
-  const actifs = param.types.filter((t) => t.statut === "ACTIF").map((t) => [t.id, `${t.code} — ${t.libelle}`]);
-  $$("select[data-liste=types]").forEach((s) => {
-    const choisi = s.value;
-    s.replaceChildren(...actifs.map(([v, t]) => new Option(t, v)));
-    if (choisi && actifs.some(([v]) => String(v) === choisi)) s.value = choisi;
-  });
   const vt = $("#v-type"), choixType = vt.value;
-  vt.replaceChildren(new Option("Tous les types d’évènements", ""), ...param.types.map((t) => new Option(`${t.code} — ${t.libelle}`, t.id)));
+  vt.replaceChildren(new Option("Toutes les rubriques", ""),
+    ...arbreRubriques().map(([r, n]) => new Option(`${"\u00a0\u00a0".repeat(n)}${r.code} — ${r.libelle}`, r.id)));
   vt.value = choixType;
 }
 
@@ -154,11 +178,90 @@ function basculer(chemin, objet, nom) {
   }, "link");
 }
 
-function afficherTypes() {
-  remplirCorps("t-types", param.types.map((t) => ligne(el("b", {}, t.code), t.libelle,
-    String(param.evenements.filter((e) => e.idTypeEvenement === t.id).length), statut(t.statut),
-    basculer(`/api/parametrage/types/${t.id}/statut`, t, `Type ${t.code}`))), 5,
-    "Aucun type d’évènement. Ajoutez le premier avec la ligne ci-dessus.");
+// Une rubrique est dans un évènement, ou dans une rubrique parente si elle est sous-rubrique.
+const evtsDeRubrique = (id) => param.evenements.filter((e) => e.idRubrique === id);
+// Arbre dépliable : une rubrique parente s'ouvre d'un clic (▸ / ▾) ; ses enfants restent cachés sinon.
+const rubOuvertes = new Set();
+function basculerRubrique(id) { rubOuvertes.has(id) ? rubOuvertes.delete(id) : rubOuvertes.add(id); afficherRubriques(); }
+function toutesRubriques(ouvrir) {
+  rubOuvertes.clear();
+  if (ouvrir) param.rubriques.filter((r) => !estFinale(r)).forEach((r) => rubOuvertes.add(r.id));
+  afficherRubriques();
+}
+$("#r-tout-ouvrir").onclick = () => toutesRubriques(true);
+$("#r-tout-fermer").onclick = () => toutesRubriques(false);
+
+// Menu déroulant d'actions. Position fixe : il n'est pas coupé par le défilement du tableau.
+function menuActions(actions) {
+  const liste = el("div", { class: "menu-liste", role: "menu" }, actions.filter(Boolean));
+  const menu = el("details", { class: "menu-actions" }, el("summary", { "aria-label": "Actions" }, "Actions ▾"), liste);
+  menu.ontoggle = () => {
+    if (!menu.open) return;
+    $$("details.menu-actions[open]").forEach((d) => { if (d !== menu) d.open = false; });
+    const r = menu.querySelector("summary").getBoundingClientRect();
+    liste.style.top = `${r.bottom + 4}px`;
+    liste.style.left = `${Math.max(8, Math.min(r.right - 190, window.innerWidth - 198))}px`;
+  };
+  liste.onclick = () => { menu.open = false; };
+  return menu;
+}
+document.addEventListener("click", (ev) => {
+  $$("details.menu-actions[open]").forEach((d) => { if (!d.contains(ev.target)) d.open = false; });
+});
+window.addEventListener("scroll", () => $$("details.menu-actions[open]").forEach((d) => { d.open = false; }), true);
+
+// Journaux propres en gras, journaux hérités en gris avec leur origine.
+function celluleJournaux(r) {
+  const herites = [...journauxHerites(r.idParent)].filter(([j]) => !r.idJournaux.includes(j));
+  if (!r.idJournaux.length && !herites.length) return el("span", { class: "muted" }, "aucun");
+  return el("span", { class: "journaux" },
+    ...r.idJournaux.map((j) => el("b", {}, journalDe(j)?.code ?? "?")),
+    ...herites.map(([j, de]) => el("span", { class: "muted", title: `Hérité de ${de.code}` }, `${journalDe(j)?.code ?? "?"} (hérité de ${de.code})`)));
+}
+
+function afficherRubriques() {
+  const visible = (r) => { for (let p = rubDe(r.idParent); p; p = rubDe(p.idParent)) if (!rubOuvertes.has(p.id)) return false; return true; };
+  remplirCorps("t-rubriques", arbreRubriques().filter(([r]) => visible(r)).map(([r, n]) => {
+    const evts = evtsDeRubrique(r.id), finale = estFinale(r), ouverte = rubOuvertes.has(r.id);
+    const nbEnfants = enfantsDe(r.id).length;
+    const tete = finale
+      ? el("span", { class: "arbre-vide" })
+      : el("button", { type: "button", class: "arbre-btn", "aria-expanded": String(ouverte), "aria-label": (ouverte ? "Replier " : "Déplier ") + r.code, onclick: () => basculerRubrique(r.id) }, ouverte ? "▾" : "▸");
+    const tr = ligne(
+      el("span", { class: "arbre", style: `padding-left:${n * 22}px` }, tete, el("b", {}, r.code)),
+      r.libelle,
+      finale ? el("span", { class: "statut ACTIF" }, "Dernier niveau") : el("span", { class: "muted" }, `${nbEnfants} sous-rubrique${nbEnfants > 1 ? "s" : ""}`),
+      celluleJournaux(r),
+      finale ? String(evts.length) : el("span", { class: "muted" }, "—"),
+      statut(r.statut),
+      // L'ajout reste visible sur la ligne ; le reste passe dans le menu.
+      el("div", { class: "row-actions nowrap" },
+        bouton("＋ Sous-rubrique", () => { rubOuvertes.add(r.id); ajouterRubrique(r); }, "tiny"),
+        menuActions([
+          bouton("Journaux de la rubrique", () => choisirJournaux(r), "menu-item"),
+          basculer(`/api/parametrage/rubriques/${r.id}/statut`, r, `Rubrique ${r.code}`)])));
+    if (n) tr.classList.add("sous-ligne");
+    return tr;
+  }), 7, "Aucune rubrique. Ajoutez la première avec le bouton ci-dessus.");
+}
+
+function afficherComptes() {
+  const utilise = (n) => param.versions.filter((v) => v.definitions.some((d) => d.mouvements.some((m) => m.compteGeneral === n)));
+  remplirCorps("t-comptes", param.comptes.map((c) => {
+    const vv = utilise(c.numero);
+    return ligne(el("b", {}, c.numero), c.libelle,
+      vv.length ? vv.map((v) => `${evtDe(v.idEvenement)?.code} v${v.numeroVersion}`).join(", ") : el("span", { class: "muted" }, "aucune version"),
+      statut(c.statut), basculer(`/api/parametrage/comptes/${c.id}/statut`, c, `Compte ${c.numero}`));
+  }), 5, "Aucun compte. Ajoutez les comptes que les versions pourront utiliser.");
+}
+
+function afficherJournaux() {
+  remplirCorps("t-journaux", param.journaux.map((j) => {
+    const rr = param.rubriques.filter((r) => r.idJournaux.includes(j.id));
+    return ligne(el("b", {}, j.code), j.libelle,
+      rr.length ? rr.map((r) => r.code).join(", ") : el("span", { class: "muted" }, "aucune rubrique"),
+      statut(j.statut), basculer(`/api/parametrage/journaux/${j.id}/statut`, j, `Journal ${j.code}`));
+  }), 5, "Aucun journal. Ajoutez par exemple JPL (placements), JRV (revenus), JIN (inventaire).");
 }
 
 function brancher(form, chemin, nom, avant = (x) => x, apres = () => {}) {
@@ -189,39 +292,117 @@ const fermerFormulaire = () => { $("#tiroir-form").hidden = true; };
 $("#fermer-form").onclick = fermerFormulaire;
 $("#tiroir-form").onclick = (ev) => { if (ev.target.id === "tiroir-form") fermerFormulaire(); };
 
-function ajouterType() {
-  ouvrirFormulaire({ titre: "Ajouter · Type d’évènement", nom: "Type d’évènement", chemin: "/api/parametrage/types",
-    aide: ["Un type est une famille de classement des évènements. Exemples : FMI (Opérations du FMI), IMO (Immobilisations), TRS (Trésorerie). Il ne contient aucune règle comptable."],
-    champs: [champForm("Code *", el("input", { name: "code", placeholder: "FMI", required: true, maxlength: 40 }), "Court, en majuscules. Lettres, chiffres et _ ."),
-      champForm("Libellé *", el("input", { name: "libelle", placeholder: "Opérations du FMI", required: true })),
-      champForm("Description", el("input", { name: "description", placeholder: "facultatif" }))] });
+// Cases à cocher des journaux actifs ; renvoie [éléments, () => ids cochés].
+// Journaux reçus des rubriques parentes : id du journal → rubrique la plus proche qui le porte.
+function journauxHerites(idParent) {
+  const res = new Map(), vus = new Set();
+  for (let p = rubDe(idParent); p && !vus.has(p.id); p = rubDe(p.idParent)) {
+    vus.add(p.id);
+    p.idJournaux.forEach((j) => { if (!res.has(j)) res.set(j, p); });
+  }
+  return res;
 }
-$("#b-nouveau-type").onclick = ajouterType;
+
+// Cases à cocher des journaux actifs. Un journal hérité apparaît coché et grisé : il vient du parent.
+function casesJournaux(coches, herites = new Map()) {
+  const actifs = param.journaux.filter((j) => j.statut === "ACTIF");
+  if (!actifs.length) return [[el("small", { class: "muted" }, "Aucun journal actif : créez-les dans le menu « Journaux ».")], () => []];
+  const cases = actifs.map((j) => {
+    const de = herites.get(j.id);
+    return [j, el("input", { type: "checkbox", checked: de ? true : coches.includes(j.id), disabled: !!de }), de];
+  });
+  return [cases.map(([j, c, de]) => el("label", { class: "case" + (de ? " herite" : "") }, c, ` ${j.code} — ${j.libelle}`,
+      de ? el("span", { class: "muted" }, ` · hérité de ${de.code}`) : "")),
+    () => cases.filter(([, c, de]) => c.checked && !de).map(([j]) => j.id)];
+}
+
+function ajouterRubrique(parent = null) {
+  const [cases, coches] = casesJournaux([], parent ? journauxHerites(parent.id) : new Map());
+  ouvrirFormulaire({ titre: parent ? `Ajouter · Sous-rubrique de ${parent.code}` : "Ajouter · Rubrique", nom: "Rubrique", chemin: "/api/parametrage/rubriques",
+    aide: [el("b", {}, "Une rubrique classe les évènements, sur autant de niveaux que nécessaire. "),
+      "Exemple : Valeur d’acquisition › Valeur d’acquisition d’obligations › Obligations d’État. ",
+      el("b", {}, "Seul le dernier niveau reçoit des évènements"), " : c’est lui qui sert au paramétrage. ",
+      parent ? `Parent : ${cheminRub(parent.id)}.` : "Laissez sans parent pour un premier niveau.",
+      ...(parent && evtsDeRubrique(parent.id).length ? [el("p", { class: "avis" },
+        `${parent.code} porte ${evtsDeRubrique(parent.id).length} évènement(s) (${evtsDeRubrique(parent.id).map((e) => e.code).join(", ")}). `,
+        "Ils descendront dans cette nouvelle sous-rubrique, qui devient le dernier niveau. Leurs versions ne changent pas.")] : [])],
+    champs: [champForm("Code *", el("input", { name: "code", placeholder: parent ? parent.code + "_OBL" : "VAL_ACQ", required: true, maxlength: 40 }), "Court, en majuscules. Lettres, chiffres et _ ."),
+      champForm("Libellé *", el("input", { name: "libelle", placeholder: "Valeur d’acquisition", required: true })),
+      champForm("Description", el("input", { name: "description", placeholder: "facultatif" })),
+      champForm("Journaux où elle apparaît", el("div", { class: "cases" }, cases), parent ? "Les journaux grisés viennent des rubriques parentes. Cochez seulement ceux en plus." : "Les sous-rubriques recevront ces journaux automatiquement.")],
+    avant: (d) => ({ ...d, idParent: parent?.id ?? null, idJournaux: coches() }) });
+}
+$("#b-nouvelle-rubrique").onclick = () => ajouterRubrique();
+
+function choisirJournaux(r) {
+  const [cases, coches] = casesJournaux(r.idJournaux, journauxHerites(r.idParent));
+  const form = el("form", {}, el("div", { class: "cases" }, cases),
+    el("div", { class: "toolbar", style: "justify-content:flex-end" }, bouton("Annuler", fermerFormulaire), el("button", { class: "btn primary" }, "Enregistrer")));
+  form.onsubmit = async (ev) => {
+    ev.preventDefault();
+    try {
+      await api(`/api/parametrage/rubriques/${r.id}/journaux`, { method: "PUT", body: JSON.stringify({ idJournaux: coches() }) });
+      message(`Journaux de ${r.code} enregistrés.`); fermerFormulaire(); await chargerParametrage();
+    } catch (e) { message(e.message, false); }
+  };
+  $("#tf-titre").textContent = `Journaux · ${r.code}`;
+  $("#tf-aide").replaceChildren("Une sous-rubrique reçoit les journaux de ses parents (grisés ci-dessous). Cochez seulement les journaux en plus. Le plus simple : définir les journaux au premier niveau.");
+  $("#tf-corps").replaceChildren(form);
+  $("#tiroir-form").hidden = false;
+}
+
+function ajouterCompte() {
+  ouvrirFormulaire({ titre: "Ajouter · Compte", nom: "Compte", chemin: "/api/parametrage/comptes",
+    aide: ["Le référentiel des comptes. Les versions choisissent librement leurs comptes dans cette liste : pas de compte saisi à la main, pas de faute de frappe."],
+    champs: [champForm("Numéro *", el("input", { name: "numero", placeholder: "2745", required: true, maxlength: 40 }), "Chiffres (et lettres si besoin)."),
+      champForm("Libellé *", el("input", { name: "libelle", placeholder: "Titres souverains", required: true }))] });
+}
+$("#b-nouveau-compte").onclick = ajouterCompte;
+
+function ajouterJournal() {
+  ouvrirFormulaire({ titre: "Ajouter · Journal", nom: "Journal", chemin: "/api/parametrage/journaux",
+    aide: ["Le journal où l’écriture est rangée : JPL (placements), JRV (revenus), JIN (inventaire), SIT (situation)… On le rattache ensuite aux rubriques."],
+    champs: [champForm("Code *", el("input", { name: "code", placeholder: "JPL", required: true, maxlength: 20 })),
+      champForm("Libellé *", el("input", { name: "libelle", placeholder: "Journal des placements", required: true }))] });
+}
+$("#b-nouveau-journal").onclick = ajouterJournal;
 
 function ajouterEvenement() {
-  const actifs = param.types.filter((t) => t.statut === "ACTIF");
-  if (!actifs.length) { message("Créez d’abord un type d’évènement (menu « Types d’évènements »).", false); return; }
+  const actifs = param.rubriques.filter((r) => r.statut === "ACTIF" && estFinale(r));
+  if (!actifs.length) { message("Créez d’abord une rubrique (menu « Rubriques »).", false); return; }
   const filtre = $("#v-type").value;
-  const type = el("select", { name: "idTypeEvenement", required: true }, actifs.map((t) => new Option(`${t.code} — ${t.libelle}`, t.id)));
-  if (filtre && actifs.some((t) => String(t.id) === filtre)) type.value = filtre;
+  const type = el("select", { name: "idRubrique", required: true }, actifs.map((r) => new Option(cheminRub(r.id), r.id)));
+  if (filtre && actifs.some((r) => String(r.id) === filtre)) type.value = filtre;
   ouvrirFormulaire({ titre: "Ajouter · Évènement", nom: "Évènement", chemin: "/api/parametrage/evenements",
     aide: [el("b", {}, "Un évènement se crée une seule fois. "), "C’est le fait que l’application envoie au moteur, par exemple « Décaissement d’un tirage ». ",
       "Les comptes ne se saisissent pas ici : ils iront dans une ", el("b", {}, "version"), ", à l’étape suivante. Quand les comptes changeront, vous créerez une nouvelle version, pas un nouvel évènement."],
-    champs: [champForm("Type d’évènement *", type),
+    champs: [champForm("Rubrique (dernier niveau) *", type, "Seules les rubriques du dernier niveau sont proposées."),
       champForm("Code *", el("input", { name: "code", placeholder: "DEC_TIR", required: true, maxlength: 60 }), "Le code que l’application source enverra au moteur."),
       champForm("Libellé *", el("input", { name: "libelle", placeholder: "Décaissement d’un tirage", required: true }))],
-    avant: (d) => ({ ...d, idTypeEvenement: Number(d.idTypeEvenement) }),
+    avant: (d) => ({ ...d, idRubrique: Number(d.idRubrique) }),
     apres: (e) => { vEvt = e.id; vMode = "liste"; $("#v-type").value = ""; message(`Évènement ${e.code} créé. Étape suivante : ses sources de valeur.`); } });
 }
 $("#b-nouvel-evenement").onclick = ajouterEvenement;
 
-function ajouterSource(e) {
-  ouvrirFormulaire({ titre: `Ajouter · Source de valeur de ${e.code}`, nom: "Source de valeur", chemin: "/api/parametrage/sources",
-    aide: ["Une source de valeur est un montant que l’évènement transporte. Par exemple, un décaissement fournit TIRAGE (le montant du tirage) et COMMISSIONS. ",
-      "Chaque ligne d’écriture prendra son montant dans une de ces sources."],
+function ajouterSource() {
+  ouvrirFormulaire({ titre: "Ajouter · Source de valeur", nom: "Source de valeur", chemin: "/api/parametrage/sources",
+    aide: ["Une source de valeur est un montant nommé, par exemple TIRAGE (montant du tirage), COMMISSIONS, INTERETS. ",
+      el("b", {}, "Le catalogue est commun à tous les évènements : "), "on crée la source une fois, puis chaque version la choisit pour ses lignes. ",
+      "L’application source envoie le montant sous ce code."],
     champs: [champForm("Code *", el("input", { name: "code", placeholder: "TIRAGE", required: true, maxlength: 80 }), "Le nom du montant que l’application enverra."),
-      champForm("Libellé *", el("input", { name: "libelle", placeholder: "Montant du tirage", required: true }), "Ce que le comptable voit à l’écran.")],
-    avant: (d) => ({ ...d, idEvenement: e.id }) });
+      champForm("Libellé *", el("input", { name: "libelle", placeholder: "Montant du tirage", required: true }), "Ce que le comptable voit à l’écran."),
+      champForm("Description", el("input", { name: "description", placeholder: "facultatif" }))] });
+}
+
+$("#b-nouvelle-source").onclick = () => ajouterSource();
+function afficherSources() {
+  const utilisations = (id) => param.versions.filter((v) => v.definitions.some((d) => d.mouvements.some((m) => m.idSourceValeur === id)));
+  remplirCorps("t-sources", param.sources.map((s) => {
+    const vv = utilisations(s.id);
+    return ligne(el("b", {}, s.code), s.libelle,
+      vv.length ? vv.map((v) => `${evtDe(v.idEvenement)?.code} v${v.numeroVersion}`).join(", ") : el("span", { class: "muted" }, "aucune version"),
+      statut(s.statut), basculer(`/api/parametrage/sources/${s.id}/statut`, s, `Source ${s.code}`));
+  }), 5, "Aucune source. Créez les montants que les applications enverront (ex. TIRAGE, COMMISSIONS).");
 }
 
 // Lexique de l'écran, masquable
@@ -235,31 +416,30 @@ let vVersion = null;      // version consultée
 let brouillon = null;     // version en cours de saisie
 let replie = {};          // sections repliées du détail
 const DEVISES = ["XOF", "DTS", "EUR", "USD"];
-const COMPTES_EXEMPLE = ["4711000", "1711000", "5711000", "5721000", "6611000", "2411000", "4011000"];
 
 $("#v-type").onchange = () => { vMode = "liste"; afficherVersions(); };
 
 function afficherVersions() {
   const filtre = $("#v-type").value;
-  const evts = param.evenements.filter((e) => !filtre || String(e.idTypeEvenement) === filtre);
+  const dans = (idR) => { for (let r = rubDe(idR); r; r = rubDe(r.idParent)) if (String(r.id) === filtre) return true; return false; };
+  const evts = param.evenements.filter((e) => !filtre || dans(e.idRubrique));
   if (!evts.some((e) => e.id === vEvt)) { vEvt = evts[0]?.id ?? null; vMode = "liste"; }
   $("#v-evenements").replaceChildren(...(evts.length ? evts.map((e) => {
     const n = versionsDe(e.id).length;
     return el("button", { type: "button", class: "item" + (e.id === vEvt ? " active" : ""), onclick: () => { vEvt = e.id; vMode = "liste"; brouillon = null; afficherVersions(); } },
       el("div", { class: "event-title" }, el("b", {}, e.libelle), el("span", { class: "side-event-count" }, `${n} version${n > 1 ? "s" : ""}`)),
-      el("div", { class: "event-code" }, `${e.code}.${typeDe(e.idTypeEvenement)?.libelle ?? ""}`, e.statut === "INACTIF" ? " · inactif" : ""));
+      el("div", { class: "event-code" }, `${e.code}.${cheminRub(e.idRubrique)}`, e.statut === "INACTIF" ? " · inactif" : ""));
   }) : [el("div", { class: "empty" }, "Aucun évènement pour ce filtre")]));
   const zone = $("#v-contenu");
   if (!vEvt) { zone.replaceChildren(el("div", { class: "version-panel empty" }, "Sélectionner un évènement, ou créez-en un avec « ＋ Évènement ».")); return; }
   if (vMode === "edition") zone.replaceChildren(editeur());
   else if (vMode === "detail" && param.versions.some((v) => v.id === vVersion)) zone.replaceChildren(detailVersion(param.versions.find((v) => v.id === vVersion)));
-  else zone.replaceChildren(parcours(), panneauSources(), listeVersions());
+  else zone.replaceChildren(parcours(), listeVersions());
 }
 
 // Où en est l'évènement choisi : ce qui est fait, ce qui reste à faire.
 function parcours() {
   const e = evtDe(vEvt);
-  const nbSources = sourcesDe(e.id).filter((s) => s.statut === "ACTIF").length;
   const vv = versionsDe(e.id);
   const active = versionActive(e.id, aujourdhui());
   const enCours = vv.find((v) => ["BROUILLON", "TRANSMIS", "VERIFIE", "REJETE"].includes(v.statut));
@@ -267,16 +447,14 @@ function parcours() {
   const etape = (n, titre, fait, detail, action) => el("li", { class: "etape-parcours" + (fait ? " fait" : "") },
     el("span", { class: "setup-num" }, fait ? "✓" : String(n)), el("div", {}, el("b", {}, titre), el("div", { class: "small muted" }, detail)), action || "");
   return el("ol", { class: "parcours" },
-    etape(1, "Évènement", e.statut === "ACTIF", `${e.code} · ${typeDe(e.idTypeEvenement)?.code ?? ""}` + (e.statut === "ACTIF" ? "" : " · inactif : il ne génère plus"),
+    etape(1, "Évènement", e.statut === "ACTIF", `${e.code} · ${rubDe(e.idRubrique)?.code ?? ""}` + (e.statut === "ACTIF" ? "" : " · inactif : il ne génère plus"),
       (() => { const b = basculer(`/api/parametrage/evenements/${e.id}/statut`, e, `Évènement ${e.code}`); b.textContent += " l’évènement"; b.classList.add("tiny"); return b; })()),
-    etape(2, "Sources de valeur", nbSources > 0, nbSources ? `${nbSources} montant(s) déclaré(s)` : "Aucune : déclarez les montants transportés",
-      nbSources ? "" : bouton("＋ Source", () => ajouterSource(e), "tiny primary")),
-    etape(3, "Version active", !!active,
+    etape(2, "Version active", !!active,
       active ? `v${active.numeroVersion} depuis le ${dateFr(active.dateDebutValidite)}` + (enCours ? ` · v${enCours.numeroVersion} ${ATTENTE[enCours.statut]}` : "")
         : enCours ? `v${enCours.numeroVersion} ${ATTENTE[enCours.statut]}` : "Aucune : créez la règle comptable",
       enCours ? bouton("Ouvrir", () => { vVersion = enCours.id; vMode = "detail"; afficherVersions(); }, "tiny")
         : active ? "" : bouton("＋ Version", () => nouveauBrouillon(), "tiny primary")),
-    etape(4, "Générer", false, active ? "Prêt : le moteur peut produire des écritures" : "Possible dès qu’une version est active",
+    etape(3, "Générer", false, active ? "Prêt : le moteur peut produire des écritures" : "Possible dès qu’une version est active",
       active && e.statut === "ACTIF" ? bouton("Générer une écriture", () => ouvrirTiroir(e.code), "tiny") : ""));
 }
 
@@ -294,18 +472,6 @@ function listeVersions() {
       `${v.definitions.length} écriture(s) · ${nbMouvements(v)} mouvement(s)`,
       bouton("Consulter", () => { vVersion = v.id; vMode = "detail"; replie = {}; afficherVersions(); }, "tiny"))),
     "Aucune version. Sans version active, l’évènement ne produit pas d’écriture."));
-}
-
-// Les sources de valeur (mc_source_valeur) : les montants que l'évènement fournit.
-function panneauSources() {
-  const e = evtDe(vEvt);
-  return el("div", { class: "sources-panel" },
-    el("div", { class: "between" }, el("div", {}, el("b", {}, `Sources de valeur · ${e.code}`),
-      el("div", { class: "small muted" }, "Les montants que l’évènement transporte. Le code est ce que l’application envoie.")),
-      bouton("＋ Source", () => ajouterSource(e), "tiny")),
-    table(["Code", "Libellé", "Statut", ""], sourcesDe(e.id).map((s) => ligne(el("b", {}, s.code), s.libelle, statut(s.statut),
-      basculer(`/api/parametrage/sources/${s.id}/statut`, s, `Source ${s.code}`))),
-    "Aucune source : sans source, une ligne d’écriture ne sait pas quel montant prendre."));
 }
 
 const ETAPES = [["BROUILLON", "Brouillon"], ["TRANSMIS", "Transmis"], ["VERIFIE", "Vérifié"], ["ACTIF", "Actif"], ["FIN", "Expiré / désactivé"]];
@@ -415,18 +581,18 @@ function detailVersion(v) {
   }
   const meta = el("dl", { class: "meta-grid" }, [
     ["Code évènement", e.code], ["Libellé", e.libelle],
-    ["Catégorie", typeDe(e.idTypeEvenement)?.libelle ?? ""], ["Créée par", v.creePar ?? "—"],
+    ["Rubrique", cheminRub(e.idRubrique)], ["Créée par", v.creePar ?? "—"],
     ["Début de validité", dateFr(v.dateDebutValidite)], ["Fin de validité", v.dateFinValidite ? dateFr(v.dateFinValidite) : "Sans date de fin"],
     ...(v.commentaire ? [["Commentaire", v.commentaire]] : []),
   ].map(([t, d]) => el("div", {}, el("dt", { class: "meta-name" }, t), el("dd", { class: "meta-value" }, d))));
-  const definitions = v.definitions.length ? v.definitions.flatMap((d, i) => section("def" + i, `Écriture ${i + 1}${d.libelle && d.libelle !== `Écriture ${i + 1}` ? ` · ${d.libelle}` : ""} — ${d.mouvements.length} mouvements`,
+  const definitions = v.definitions.length ? v.definitions.flatMap((d, i) => section("def" + i, `Écriture ${i + 1}${d.libelle && d.libelle !== `Écriture ${i + 1}` ? ` · ${d.libelle}` : ""}${d.idJournal ? ` · journal ${journalDe(d.idJournal)?.code ?? "?"}` : ""} — ${d.mouvements.length} mouvements`,
     table(["N°", "Compte", "Sens", "Source du montant", "Formule", "Devise"], d.mouvements.map((m) => ligne(
       String(m.numeroLigne), el("b", {}, m.compteGeneral), el("span", { class: "sens-" + m.sens }, m.sens === "D" ? "Débit" : "Crédit"),
       srcDe(m.idSourceValeur)?.libelle ?? "?", m.formule, m.codeDevise)), ""))) : [el("div", { class: "empty" }, "Aucune écriture définie")];
 
   return el("div", {},
     el("div", { class: "between", style: "flex-wrap:wrap" },
-      el("div", { class: "page-title" }, `${e.libelle} · ${typeDe(e.idTypeEvenement)?.libelle ?? ""} · Version ${v.numeroVersion}`),
+      el("div", { class: "page-title" }, `${e.libelle} · ${cheminRub(e.idRubrique)} · Version ${v.numeroVersion}`),
       el("div", { class: "row-actions" }, statut(v.statut), ...outils, bouton("← Versions", () => { vMode = "liste"; afficherVersions(); }, "tiny"))),
     frise(v.statut, (i, idx) => {
       const fige = v.statut === "ACTIF" && nbEcritures > 0;
@@ -465,12 +631,12 @@ function detailVersion(v) {
 
 // ---------- Éditeur de version (brouillon) ----------
 function ligneVide(sens) {
-  const s = sourcesDe(vEvt).find((x) => x.statut === "ACTIF");
+  const s = sourcesActives()[0];
   return { compteGeneral: "", sens, idSourceValeur: s?.id ?? null, formule: "MONTANT", codeDevise: "XOF" };
 }
 function nouveauBrouillon() {
-  if (!sourcesDe(vEvt).some((s) => s.statut === "ACTIF")) {
-    message("Déclarez d’abord au moins une source de valeur : chaque ligne d’écriture prend son montant dans une source.", false);
+  if (!sourcesActives().length) {
+    message("Le catalogue des sources est vide : créez d’abord une source (menu « Sources de valeur »). Chaque ligne d’écriture y prend son montant.", false);
     return;
   }
   const derniere = versionsDe(vEvt)[0];
@@ -484,7 +650,7 @@ function nouvelleVersionDepuis(v) {
   vEvt = v.idEvenement;
   const derniere = versionsDe(vEvt)[0];
   brouillon = { id: null, numero: (derniere?.numeroVersion ?? 0) + 1, debut: aujourdhui(), fin: "", commentaire: `Reprise de la version ${v.numeroVersion}`,
-    definitions: v.definitions.map((d) => ({ libelle: d.libelle, mouvements: d.mouvements.map((m) => ({
+    definitions: v.definitions.map((d) => ({ libelle: d.libelle, idJournal: d.idJournal ?? null, mouvements: d.mouvements.map((m) => ({
       compteGeneral: m.compteGeneral, sens: m.sens, idSourceValeur: m.idSourceValeur, formule: m.formule, codeDevise: m.codeDevise })) })) };
   vMode = "edition";
   afficherVersions();
@@ -492,7 +658,7 @@ function nouvelleVersionDepuis(v) {
 }
 function modifierBrouillon(v) {
   brouillon = { id: v.id, numero: v.numeroVersion, debut: v.dateDebutValidite, fin: v.dateFinValidite ?? "", commentaire: v.commentaire ?? "",
-    definitions: v.definitions.map((d) => ({ libelle: d.libelle, mouvements: d.mouvements.map((m) => ({
+    definitions: v.definitions.map((d) => ({ libelle: d.libelle, idJournal: d.idJournal ?? null, mouvements: d.mouvements.map((m) => ({
       compteGeneral: m.compteGeneral, sens: m.sens, idSourceValeur: m.idSourceValeur, formule: m.formule, codeDevise: m.codeDevise })) })) };
   vMode = "edition";
   afficherVersions();
@@ -516,9 +682,10 @@ function controleDefinition(d) {
 
 function editeur() {
   const e = evtDe(vEvt);
-  const sources = sourcesDe(vEvt).filter((s) => s.statut === "ACTIF");
-  const comptes = [...new Set([...COMPTES_EXEMPLE, ...param.versions.flatMap((v) => v.definitions.flatMap((d) => d.mouvements.map((m) => m.compteGeneral)))])];
-  const liste = el("datalist", { id: "comptes-connus" }, comptes.map((c) => new Option(c)));
+  const sources = sourcesActives();
+  // Comptes du référentiel (choix libre, décision du lead) ; un compte déjà présent mais inactif reste affiché.
+  const comptes = param.comptes.filter((c) => c.statut === "ACTIF").map((c) => [c.numero, `${c.numero} — ${c.libelle}`]);
+  const journaux = journauxDeRubrique(e.idRubrique);
   const redessiner = () => afficherVersions();
   const champ = (obj, cle, attrs) => {
     const i = el("input", { ...attrs, value: obj[cle] ?? "" });
@@ -531,6 +698,17 @@ function editeur() {
     s.onchange = () => { obj[cle] = numerique ? Number(s.value) : s.value; majControles(); };
     return s;
   };
+  const choixJournal = (d) => {
+    const s = el("select", { "aria-label": "Journal de l’écriture" }, new Option("— aucun —", ""), ...journaux.map((j) => new Option(`${j.code} — ${j.libelle}`, j.id)));
+    s.value = d.idJournal ?? "";
+    s.onchange = () => { d.idJournal = s.value ? Number(s.value) : null; };
+    return s;
+  };
+  const choixCompte = (m) => {
+    const opts = [["", "— choisir —"], ...comptes];
+    if (m.compteGeneral && !comptes.some(([n]) => n === m.compteGeneral)) opts.push([m.compteGeneral, `${m.compteGeneral} (inactif ou inconnu)`]);
+    return choix(m, "compteGeneral", opts, { "aria-label": "Compte général", required: true });
+  };
   const controles = [];
   const majControles = () => controles.forEach(([d, p]) => { const [ok, t] = controleDefinition(d); p.className = "controle " + (ok ? "ok" : "ko"); p.textContent = t; });
 
@@ -540,15 +718,18 @@ function editeur() {
     return el("div", { class: "editor-box" },
       el("div", { class: "editor-box-head" },
         el("label", {}, `Libellé de l’écriture ${di + 1}`, champ(d, "libelle", {})),
+        el("label", {}, "Journal", journaux.length
+          ? choixJournal(d)
+          : el("small", { class: "muted" }, "aucun journal rattaché à la rubrique")),
         el("div", { class: "row-actions" },
           bouton("＋ Mouvement", () => { d.mouvements.push(ligneVide(d.mouvements.at(-1)?.sens === "D" ? "C" : "D")); redessiner(); }, "tiny"),
           brouillon.definitions.length > 1 ? bouton("Supprimer l’écriture", () => { brouillon.definitions.splice(di, 1); redessiner(); }, "tiny red") : "")),
       table(["N°", "Compte", "Sens", "Valeur / source", "Formule", "Devise", ""], d.mouvements.map((m, mi) => ligne(
         String(mi + 1),
-        champ(m, "compteGeneral", { list: "comptes-connus", "aria-label": "Compte général", placeholder: "4711000", required: true }),
+        comptes.length ? choixCompte(m) : el("span", { class: "manque" }, "Aucun compte : menu « Comptes »"),
         choix(m, "sens", [["D", "Débit"], ["C", "Crédit"]], { "aria-label": "Sens" }),
         sources.length ? choix(m, "idSourceValeur", sources.map((s) => [s.id, s.libelle]), { "aria-label": "Source du montant" }, true)
-          : el("span", { class: "manque" }, "Aucune source : ajoutez-en à l’évènement"),
+          : el("span", { class: "manque" }, "Catalogue vide : « ＋ Nouvelle source »"),
         champ(m, "formule", { "aria-label": "Formule", placeholder: "MONTANT" }),
         choix(m, "codeDevise", DEVISES.map((x) => [x, x]), { "aria-label": "Devise" }),
         d.mouvements.length > 2 ? bouton("×", () => { d.mouvements.splice(mi, 1); redessiner(); }, "tiny red") : "")), "", "editor-table-wrap"),
@@ -572,9 +753,9 @@ function editeur() {
     } catch (err) { message(err.message, false); }
   };
   const annuler = () => { brouillon = null; vMode = "liste"; afficherVersions(); };
-  return el("div", {}, liste,
+  return el("div", {},
     el("div", { class: "between", style: "flex-wrap:wrap" },
-      el("div", { class: "page-title" }, `${e.libelle} · ${typeDe(e.idTypeEvenement)?.libelle ?? ""} · Version ${brouillon.numero}`),
+      el("div", { class: "page-title" }, `${e.libelle} · ${cheminRub(e.idRubrique)} · Version ${brouillon.numero}`),
       bouton("← Versions", annuler, "tiny")),
     el("div", { class: "hint", style: "margin-top:10px" }, (() => {
       const act = versionActive(vEvt, aujourdhui());
@@ -587,6 +768,8 @@ function editeur() {
     el("div", { class: "field" }, el("label", {}, "Commentaire", comm)),
     el("div", { class: "between", style: "margin:14px 0 0" }, el("h2", {}, "Écritures de la version"),
       bouton("＋ Écriture", () => { brouillon.definitions.push({ libelle: `Écriture ${brouillon.definitions.length + 1}`, mouvements: [ligneVide("D"), ligneVide("C")] }); redessiner(); }, "tiny")),
+    el("div", { class: "between" }, el("span", { class: "small muted" }, "Valeur / source : un montant du catalogue commun à tous les évènements."),
+      bouton("＋ Nouvelle source", () => ajouterSource(), "tiny")),
     el("div", { class: "editor-help" }, "Chaque écriture doit être équilibrée séparément. Le circuit de validation est commun à la version. Une ligne reprend le montant de sa source multiplié par sa formule : MONTANT (100 %) ou MONTANT * 0.5 (50 %)."),
     blocs,
     el("div", { class: "editor-footer" }, bouton("Annuler", annuler), bouton("Enregistrer le brouillon", enregistrer, "primary")));
@@ -765,7 +948,7 @@ function ouvrirDetail(e) {
       el("div", { class: "panel-head" }, el("span", {}, `${e.reference} — ${e.libelle}`)),
       el("div", { class: "pad" },
         el("div", { class: "info-grid" }, [
-          ["Évènement", e.libelleEvenement ?? e.codeEvenement], ["Version appliquée", `V${e.numeroVersion}`],
+          ["Journal", e.codeJournal ?? "—"], ["Évènement", e.libelleEvenement ?? e.codeEvenement], ["Version appliquée", `V${e.numeroVersion}`],
           ["Date comptable", dateFr(e.dateComptable)], ["Devise", e.codeDevise],
           ["Définition d’écriture", e.libelleDefinition ?? ""], ["Montant source", montant(e.montantSource)],
           ["Application source", e.applicationSource ?? "—"], ["Référence de l’opération", e.referenceOperationSource || "—"],
@@ -793,7 +976,7 @@ function afficherMouvements() {
 // =================== VUE D'ENSEMBLE ===================
 function afficherAccueil() {
   if (!param) return;
-  const chiffres = [["Types d’évènements", param.types.length], ["Évènements", param.evenements.length],
+  const chiffres = [["Rubriques", param.rubriques.length], ["Comptes", param.comptes.length], ["Journaux", param.journaux.length], ["Évènements", param.evenements.length],
     ["Versions actives", param.versions.filter((v) => v.statut === "ACTIF").length], ["Écritures validées", ecritures.filter((e) => e.statut === "VALIDEE").length]];
   $("#a-chiffres").replaceChildren(...chiffres.map(([t, n]) => el("div", { class: "metric" },
     el("div", { class: "muted small" }, t), el("strong", {}, String(n)), el("div", { class: "muted small" }, "Moteur comptable"))));
@@ -805,7 +988,7 @@ function afficherAccueil() {
       bouton("Ouvrir →", () => { vEvt = v.idEvenement; vVersion = v.id; vMode = "detail"; $("#v-type").value = ""; allerA("setup"); afficherVersions(); }, "link")); }),
     ...param.evenements.filter((e) => e.statut === "ACTIF" && !versionActive(e.id, aujourdhui()) && !versionsAFaire.some((v) => v.idEvenement === e.id))
       .map((e) => ligne(`${e.code} · ${e.libelle}`, el("span", { class: "pill amber" }, "Sans version active"),
-        sourcesDe(e.id).length ? "Gestionnaire · créer la version (les comptes)" : "Gestionnaire · déclarer les sources puis la version",
+        "Gestionnaire · créer la version (les comptes)",
         bouton("Ouvrir →", () => { vEvt = e.id; vMode = "liste"; $("#v-type").value = ""; allerA("setup"); afficherVersions(); }, "link"))),
     ...brouillons.map((e) => ligne(e.reference, statut(e.statut), "Comptable · à valider",
       bouton("Ouvrir →", () => { ecritureChoisie = e.id; allerA("ecritures"); }, "link"))),

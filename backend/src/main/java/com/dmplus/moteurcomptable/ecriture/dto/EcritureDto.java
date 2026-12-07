@@ -7,7 +7,7 @@ import java.util.List;
 import java.util.Map;
 
 /** Une écriture telle que l'écran l'affiche : en-tête, version et définition utilisées, mouvements et contrôle d'équilibre. */
-public record EcritureDto(Long id, String reference, String codeEvenement, String libelleEvenement,
+public record EcritureDto(Long id, String reference, String codeJournal, String codeEvenement, String libelleEvenement,
                           Long idEvenementVersion, int numeroVersion, Long idDefinitionEcriture, String libelleDefinition,
                           String applicationSource, String referenceOperationSource,
                           LocalDate dateComptable, LocalDate dateValeur, String libelle,

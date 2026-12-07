@@ -5,13 +5,18 @@ import com.dmplus.moteurcomptable.parametrage.dto.ParametrageDtos.SourceValeurDt
 import com.dmplus.moteurcomptable.parametrage.dto.ParametrageDtos.StatutDto;
 import com.dmplus.moteurcomptable.parametrage.dto.ParametrageDtos.DateFinDto;
 import com.dmplus.moteurcomptable.parametrage.dto.ParametrageDtos.TransitionDto;
-import com.dmplus.moteurcomptable.parametrage.dto.ParametrageDtos.TypeEvenementDto;
+import com.dmplus.moteurcomptable.parametrage.dto.ParametrageDtos.CompteDto;
+import com.dmplus.moteurcomptable.parametrage.dto.ParametrageDtos.JournalDto;
+import com.dmplus.moteurcomptable.parametrage.dto.ParametrageDtos.JournauxDto;
+import com.dmplus.moteurcomptable.parametrage.dto.ParametrageDtos.RubriqueDto;
 import com.dmplus.moteurcomptable.parametrage.dto.ParametrageDtos.VersionDto;
 import com.dmplus.moteurcomptable.parametrage.entity.Evenement;
 import com.dmplus.moteurcomptable.parametrage.entity.EvenementVersion;
 import com.dmplus.moteurcomptable.parametrage.entity.HistoriqueValidation;
 import com.dmplus.moteurcomptable.parametrage.entity.SourceValeur;
-import com.dmplus.moteurcomptable.parametrage.entity.TypeEvenement;
+import com.dmplus.moteurcomptable.parametrage.entity.Compte;
+import com.dmplus.moteurcomptable.parametrage.entity.Journal;
+import com.dmplus.moteurcomptable.parametrage.entity.Rubrique;
 import com.dmplus.moteurcomptable.parametrage.service.ParametrageService;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -42,21 +47,48 @@ public class ParametrageController {
         return service.tout();
     }
 
-    @PostMapping("/types")
+    @PostMapping("/rubriques")
     @ResponseStatus(HttpStatus.CREATED)
-    public TypeEvenement creerType(@RequestBody TypeEvenementDto d) {
-        return service.creerType(d.code(), d.libelle(), d.description());
+    public Rubrique creerRubrique(@RequestBody RubriqueDto d) {
+        return service.creerRubrique(d.idParent(), d.code(), d.libelle(), d.description(), d.idJournaux());
     }
 
-    @PutMapping("/types/{id}/statut")
-    public TypeEvenement statutType(@PathVariable Long id, @RequestBody StatutDto d) {
-        return service.statutType(id, d.statut());
+    @PutMapping("/rubriques/{id}/statut")
+    public Rubrique statutRubrique(@PathVariable Long id, @RequestBody StatutDto d) {
+        return service.statutRubrique(id, d.statut());
+    }
+
+    @PutMapping("/rubriques/{id}/journaux")
+    public Rubrique journauxRubrique(@PathVariable Long id, @RequestBody JournauxDto d) {
+        return service.journauxRubrique(id, d.idJournaux());
+    }
+
+    @PostMapping("/comptes")
+    @ResponseStatus(HttpStatus.CREATED)
+    public Compte creerCompte(@RequestBody CompteDto d) {
+        return service.creerCompte(d.numero(), d.libelle());
+    }
+
+    @PutMapping("/comptes/{id}/statut")
+    public Compte statutCompte(@PathVariable Long id, @RequestBody StatutDto d) {
+        return service.statutCompte(id, d.statut());
+    }
+
+    @PostMapping("/journaux")
+    @ResponseStatus(HttpStatus.CREATED)
+    public Journal creerJournal(@RequestBody JournalDto d) {
+        return service.creerJournal(d.code(), d.libelle());
+    }
+
+    @PutMapping("/journaux/{id}/statut")
+    public Journal statutJournal(@PathVariable Long id, @RequestBody StatutDto d) {
+        return service.statutJournal(id, d.statut());
     }
 
     @PostMapping("/evenements")
     @ResponseStatus(HttpStatus.CREATED)
     public Evenement creerEvenement(@RequestBody EvenementDto d) {
-        return service.creerEvenement(d.idTypeEvenement(), d.code(), d.libelle(), d.description());
+        return service.creerEvenement(d.idRubrique(), d.code(), d.libelle(), d.description());
     }
 
     @PutMapping("/evenements/{id}/statut")
@@ -67,7 +99,7 @@ public class ParametrageController {
     @PostMapping("/sources")
     @ResponseStatus(HttpStatus.CREATED)
     public SourceValeur creerSource(@RequestBody SourceValeurDto d) {
-        return service.creerSource(d.idEvenement(), d.code(), d.libelle(), d.description());
+        return service.creerSource(d.code(), d.libelle(), d.description());
     }
 
     @PutMapping("/sources/{id}/statut")

@@ -1,5 +1,5 @@
 @startuml tables
-' Modèle du lead (moteur_comptable_modele_postgresql.sql), repris à l'identique par le prototype.
+' Modèle du lead, avec les décisions du point du 06/12/2026 : rubriques récursives, comptes, journaux, sources globales.
 hide circle
 skinparam linetype ortho
 skinparam shadowing false
@@ -10,23 +10,37 @@ skinparam class {
   HeaderBackgroundColor #e6eefa
 }
 package "Paramétrage" #f6f7fa {
-  class mc_type_evenement {
-    * id_type_evenement : BIGINT <<PK>>
+  class mc_rubrique {
+    * id_rubrique : BIGINT <<PK>>
+    id_rubrique_parent <<FK>> (nullable)
     code : VARCHAR(40) <<unique>>
     libelle, description
     statut : ACTIF | INACTIF
   }
+  class mc_journal {
+    * id_journal <<PK>>
+    code <<unique>> : JPL, JRV, JIN…
+    libelle, statut
+  }
+  class mc_rubrique_journal {
+    * id_rubrique <<FK>>
+    * id_journal <<FK>>
+  }
+  class mc_compte {
+    * id_compte <<PK>>
+    numero <<unique>>
+    libelle, statut
+  }
   class mc_evenement {
     * id_evenement : BIGINT <<PK>>
-    id_type_evenement <<FK>>
+    id_rubrique <<FK>> (dernier niveau)
     code : VARCHAR(60) <<unique>>
     libelle, description, statut
   }
   class mc_source_valeur {
     * id_source_valeur <<PK>>
-    id_evenement <<FK>>
-    code (unique par événement)
-    libelle, statut
+    code <<unique>> (catalogue global)
+    libelle, description, statut
   }
   class mc_evenement_version {
     * id_evenement_version <<PK>>
@@ -47,11 +61,12 @@ package "Paramétrage" #f6f7fa {
     * id_definition_ecriture <<PK>>
     id_evenement_version <<FK>>
     code <<unique>>, libelle, ordre, statut
+    id_journal <<FK>> (facultatif)
   }
   class mc_definition_mouvement {
     * id_definition_mouvement <<PK>>
     id_definition_ecriture <<FK>>
-    numero_ligne, compte_general, sens : D | C
+    numero_ligne, compte_general <<FK numero>>, sens : D | C
     id_source_valeur <<FK>>
     formule : MONTANT | MONTANT * k
     code_devise
@@ -61,6 +76,7 @@ package "Écritures" #f6f7fa {
   class mc_ecriture_comptable {
     * id_ecriture_comptable <<PK>>
     reference <<unique>> : EC-2026-00001
+    code_journal (recopié)
     id_evenement_version <<FK>>
     id_definition_ecriture <<FK>>
     application_source, reference_operation_source
@@ -77,8 +93,12 @@ package "Écritures" #f6f7fa {
     montant_debit, montant_credit, code_devise
   }
 }
-mc_type_evenement ||--o{ mc_evenement
-mc_evenement ||--o{ mc_source_valeur
+mc_rubrique ||--o{ mc_rubrique : sous-rubriques
+mc_rubrique ||--o{ mc_evenement
+mc_rubrique ||--o{ mc_rubrique_journal
+mc_journal ||--o{ mc_rubrique_journal
+mc_journal ||--o{ mc_definition_ecriture
+mc_compte ||--o{ mc_definition_mouvement
 mc_evenement ||--o{ mc_evenement_version
 mc_evenement_version ||--o{ mc_historique_validation
 mc_evenement_version ||--|{ mc_definition_ecriture

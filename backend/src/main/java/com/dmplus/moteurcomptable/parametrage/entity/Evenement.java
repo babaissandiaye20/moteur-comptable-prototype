@@ -12,17 +12,17 @@ import jakarta.persistence.Table;
 
 import java.time.OffsetDateTime;
 
-/** Ce qui se passe précisément (DEC_TIR : décaissement d'un tirage). Appartient à un seul type d'événement. */
+/** Ce qui se passe précisément (DEC_TIR : décaissement d'un tirage). Appartient à une seule rubrique, du dernier niveau. */
 @Entity
-@Table(name = "mc_evenement", indexes = @Index(name = "idx_mc_evenement_type", columnList = "id_type_evenement"))
+@Table(name = "mc_evenement", indexes = @Index(name = "idx_mc_evenement_rubrique", columnList = "id_rubrique"))
 public class Evenement {
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     @Column(name = "id_evenement")
     private Long id;
-    @Column(name = "id_type_evenement", nullable = false)
-    private Long idTypeEvenement;
+    @Column(name = "id_rubrique", nullable = false)
+    private Long idRubrique;
     @Column(nullable = false, unique = true, length = 60)
     private String code;
     @Column(nullable = false, length = 200)
@@ -38,8 +38,8 @@ public class Evenement {
     protected Evenement() {
     }
 
-    public Evenement(Long idTypeEvenement, String code, String libelle, String description) {
-        this.idTypeEvenement = idTypeEvenement;
+    public Evenement(Long idRubrique, String code, String libelle, String description) {
+        this.idRubrique = idRubrique;
         this.code = code;
         this.libelle = libelle;
         this.description = description;
@@ -47,8 +47,11 @@ public class Evenement {
 
     public void changerStatut(StatutReferentiel s) { this.statut = s; }
 
+    /** L'événement descend dans une sous-rubrique quand sa rubrique cesse d'être un dernier niveau. */
+    public void rattacherA(Long idRubrique) { this.idRubrique = idRubrique; }
+
     public Long getId() { return id; }
-    public Long getIdTypeEvenement() { return idTypeEvenement; }
+    public Long getIdRubrique() { return idRubrique; }
     public String getCode() { return code; }
     public String getLibelle() { return libelle; }
     public String getDescription() { return description; }

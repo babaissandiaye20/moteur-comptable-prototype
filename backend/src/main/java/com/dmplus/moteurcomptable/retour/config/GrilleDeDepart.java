@@ -19,11 +19,15 @@ import java.util.List;
 public class GrilleDeDepart implements ApplicationRunner {
 
     private static final List<String[]> POINTS = List.of(
-            new String[]{"Types d'événements", "Types d’évènements", "Créer un type (ex. FMI, Opérations du FMI) : il apparaît dans la liste"},
-            new String[]{"Types d'événements", "Types d’évènements", "Créer un code qui existe déjà : refusé avec un message clair"},
-            new String[]{"Types d'événements", "Types d’évènements", "Désactiver un type : on ne peut plus lui rattacher de nouvel événement"},
-            new String[]{"Événements", "Évènements & schémas › ＋ Évènement", "Créer un événement rattaché à un type (ex. DEC_TIR, Décaissement d'un tirage)"},
-            new String[]{"Sources de valeur", "Évènements & schémas › Sources de valeur", "Ajouter à l'événement les montants qu'il fournit (ex. TIRAGE, Montant du tirage)"},
+            new String[]{"Rubriques", "Rubriques", "Créer une rubrique puis des sous-rubriques (ex. Valeur d'acquisition › Obligations › Obligations d'État)"},
+            new String[]{"Rubriques", "Rubriques", "Créer un code qui existe déjà : refusé avec un message clair"},
+            new String[]{"Rubriques", "Rubriques", "Ajouter une sous-rubrique sous une rubrique qui a des évènements : les évènements descendent d'un niveau"},
+            new String[]{"Rubriques", "Rubriques", "Désactiver une rubrique : on ne peut plus lui rattacher de nouvel événement"},
+            new String[]{"Journaux", "Journaux, puis Rubriques › Journaux", "Créer JPL, JRV… et les rattacher à une ou plusieurs rubriques"},
+            new String[]{"Comptes", "Comptes", "Créer les comptes ; une version ne propose que les comptes actifs du référentiel"},
+            new String[]{"Événements", "Évènements & schémas › ＋ Évènement", "Créer un événement : seules les rubriques du dernier niveau sont proposées"},
+            new String[]{"Sources de valeur", "Sources de valeur", "Créer une source une fois (ex. TIRAGE) : elle sert à tous les événements"},
+            new String[]{"Versions", "Évènements & schémas", "Chaque écriture choisit son journal parmi ceux de la rubrique (ou de ses parents)"},
             new String[]{"Versions", "Évènements & schémas", "Créer une version avec une date de début (date de fin facultative) : statut Brouillon"},
             new String[]{"Versions", "Évènements & schémas", "Une ligne a un compte, un sens, une source choisie dans la liste, une formule et une devise"},
             new String[]{"Versions", "Évènements & schémas", "Une écriture avec moins de deux mouvements : refusée"},
@@ -45,16 +49,16 @@ public class GrilleDeDepart implements ApplicationRunner {
             new String[]{"Génération", "Écritures comptables › ＋ Générer une écriture", "Décaissement d'un tirage de 125 000 000 : 4711000 D / 5711000 C"},
             new String[]{"Génération", "Écritures comptables › ＋ Générer une écriture", "Version avec deux écritures : deux écritures générées, chacune équilibrée"},
             new String[]{"Génération", "Écritures comptables › ＋ Générer une écriture", "Montant manquant ou nul : refusé, rien n'est enregistré"},
-            new String[]{"Écritures", "Écritures comptables", "Chaque écriture a une référence EC-2026-00001 et garde sa version"},
+            new String[]{"Écritures", "Écritures comptables", "Chaque écriture a une référence EC-2026-00001, garde sa version et son journal"},
             new String[]{"Écritures", "Écritures comptables", "Le détail montre les comptes, débit, crédit, totaux et le contrôle d'équilibre"},
             new String[]{"Écritures", "Écritures comptables", "Valider une écriture en brouillon : statut Validée, validée par…"},
             new String[]{"Écritures", "Écritures comptables", "Annuler une écriture en brouillon : statut Annulée, elle reste visible"},
             new String[]{"Écritures", "Écritures comptables", "Une écriture validée ne peut plus être validée ni annulée"},
-            new String[]{"Écritures", "Mouvements comptables", "Le journal des mouvements liste toutes les lignes, avec recherche par compte"},
-            new String[]{"Ergonomie", "Évènements & schémas", "Le parcours en 4 étapes montre pour chaque évènement ce qui est fait et ce qui reste à faire"},
+            new String[]{"Écritures", "Mouvements comptables", "La liste des mouvements montre toutes les lignes, avec recherche par compte"},
+            new String[]{"Ergonomie", "Évènements & schémas", "Le parcours en 3 étapes montre pour chaque évènement ce qui est fait et ce qui reste à faire"},
             new String[]{"Ergonomie", "Toute l'application", "Les écrans sont compréhensibles sans explication du développeur"},
             new String[]{"Ergonomie", "Toute l'application", "Les messages d'erreur disent quoi corriger"},
-            new String[]{"Ergonomie", "Toute l'application", "Le vocabulaire (type d'événement, événement, version, définition d'écriture, mouvement) correspond au métier"});
+            new String[]{"Ergonomie", "Toute l'application", "Le vocabulaire (rubrique, journal, compte, événement, version, définition d'écriture, mouvement) correspond au métier"});
 
     private final RetourRepository retours;
 

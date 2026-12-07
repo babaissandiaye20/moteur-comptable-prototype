@@ -10,7 +10,8 @@ import com.dmplus.moteurcomptable.parametrage.entity.Evenement;
 import com.dmplus.moteurcomptable.parametrage.entity.EvenementVersion;
 import com.dmplus.moteurcomptable.parametrage.entity.SourceValeur;
 import com.dmplus.moteurcomptable.parametrage.entity.StatutVersion;
-import com.dmplus.moteurcomptable.parametrage.entity.TypeEvenement;
+import com.dmplus.moteurcomptable.parametrage.entity.Journal;
+import com.dmplus.moteurcomptable.parametrage.entity.Rubrique;
 import com.dmplus.moteurcomptable.parametrage.service.ParametrageService;
 import com.dmplus.moteurcomptable.shared.entity.Sens;
 import com.dmplus.moteurcomptable.shared.exception.MoteurException;
@@ -49,10 +50,68 @@ class ParcoursModeleLeadTest {
 
     @BeforeEach
     void parametrer() {
-        TypeEvenement fmi = p.creerType("FMI_T", "Opérations du FMI", null);
+        for (String c : List.of("4711000", "5711000", "5721000", "6311000", "4011000", "4012000")) {
+            p.creerCompte(c, "Compte " + c);
+        }
+        Rubrique fmi = p.creerRubrique("FMI_T", "Opérations du FMI", null);
         dec = p.creerEvenement(fmi.getId(), "DEC_TIR_T", "Décaissement d'un tirage", null);
-        tirage = p.creerSource(dec.getId(), "TIRAGE", "Montant du tirage", null);
-        commissions = p.creerSource(dec.getId(), "COMMISSIONS", "Montant des commissions", null);
+        tirage = p.creerSource("TIRAGE", "Montant du tirage", null);
+        commissions = p.creerSource("COMMISSIONS", "Montant des commissions", null);
+    }
+
+    @Test
+    void rubriques_sans_limite_de_profondeur_evenements_au_dernier_niveau() {
+        Rubrique va = p.creerRubrique("VAL_ACQ", "Valeur d'acquisition", null);
+        Rubrique vao = p.creerRubrique(va.getId(), "VAL_ACQ_OBL", "Valeur d'acquisition d'obligations", null, null);
+        Rubrique etat = p.creerRubrique(vao.getId(), "VAL_ACQ_OBL_ETAT", "Obligations d'État", null, null);
+        assertThat(etat.getIdParent()).isEqualTo(vao.getId());
+
+        assertThatThrownBy(() -> p.creerEvenement(vao.getId(), "ACQ_X", "Acquisition", null))
+                .isInstanceOf(MoteurException.class).hasFieldOrPropertyWithValue("code", "RUBRIQUE_NON_FINALE");
+        Evenement acq = p.creerEvenement(etat.getId(), "ACQ_OBL_ETAT", "Acquisition d'obligations d'État", null);
+
+        // Pas de limite de profondeur : l'événement descend dans la nouvelle sous-rubrique, qui devient le dernier niveau.
+        Rubrique court = p.creerRubrique(etat.getId(), "VAL_ACQ_OBL_ETAT_CT", "Obligations d'État à court terme", null, null);
+        assertThat(p.tout().evenements()).filteredOn(e -> e.getId().equals(acq.getId()))
+                .extracting(Evenement::getIdRubrique).containsExactly(court.getId());
+        Rubrique n5 = p.creerRubrique(court.getId(), "NIVEAU_5", "Cinquième niveau", null, null);
+        assertThat(n5.getIdParent()).isEqualTo(court.getId());
+    }
+
+    @Test
+    void compte_hors_referentiel_ou_inactif_refuse() {
+        assertThatThrownBy(() -> brouillon(DEBUT, null, List.of(ecriture("E", "9999999", "5711000", tirage, "MONTANT"))))
+                .isInstanceOf(MoteurException.class).hasFieldOrPropertyWithValue("code", "COMPTE_INCONNU");
+        Long id = p.tout().comptes().stream().filter(c -> c.getNumero().equals("5711000")).findFirst().orElseThrow().getId();
+        p.statutCompte(id, com.dmplus.moteurcomptable.parametrage.entity.StatutReferentiel.INACTIF);
+        assertThatThrownBy(() -> brouillon(DEBUT, null, List.of(ecriture("E", "4711000", "5711000", tirage, "MONTANT"))))
+                .isInstanceOf(MoteurException.class).hasFieldOrPropertyWithValue("code", "COMPTE_INACTIF");
+        assertThatThrownBy(() -> p.creerCompte("4711000", "Doublon"))
+                .isInstanceOf(MoteurException.class).hasFieldOrPropertyWithValue("code", "DEJA_EXISTANT");
+    }
+
+    @Test
+    void journal_de_la_rubrique_parente_recopie_dans_l_ecriture() {
+        Journal jpl = p.creerJournal("JPL", "Journal des placements");
+        Journal jrv = p.creerJournal("JRV", "Journal des revenus");
+        Rubrique va = p.creerRubrique(null, "VAL_ACQ", "Valeur d'acquisition", null, List.of(jpl.getId()));
+        Rubrique etat = p.creerRubrique(va.getId(), "VAL_ACQ_ETAT", "Obligations d'État", null, null);
+        Evenement acq = p.creerEvenement(etat.getId(), "ACQ_ETAT", "Acquisition d'obligations d'État", null);
+
+        assertThatThrownBy(() -> p.creerVersion(new VersionDto(acq.getId(), DEBUT, null, null, "g", List.of(
+                new DefinitionSaisie("Acquisition", jrv.getId(), ecriture("x", "4711000", "5711000", tirage, "MONTANT").mouvements())))))
+                .isInstanceOf(MoteurException.class).hasFieldOrPropertyWithValue("code", "JOURNAL_HORS_RUBRIQUE");
+
+        EvenementVersion v = p.creerVersion(new VersionDto(acq.getId(), DEBUT, null, null, "g", List.of(
+                new DefinitionSaisie("Acquisition", jpl.getId(), ecriture("x", "4711000", "5711000", tirage, "MONTANT").mouvements()))));
+        activer(v);
+        EcritureDto e = ecritures.generer(new DemandeGenerationDto("ACQ_ETAT", DEBUT, null, null, null, null, "g",
+                Map.of("TIRAGE", new BigDecimal("200")))).getFirst();
+        assertThat(e.codeJournal()).isEqualTo("JPL");
+
+        // Un même journal peut servir à plusieurs rubriques.
+        p.journauxRubrique(dec.getIdRubrique(), List.of(jpl.getId(), jrv.getId()));
+        assertThat(p.tout().rubriques()).filteredOn(r -> r.getIdJournaux().contains(jpl.getId())).hasSize(2);
     }
 
     @Test
@@ -85,7 +144,7 @@ class ParcoursModeleLeadTest {
     void plusieurs_ecritures_et_formule() {
         EvenementVersion v = brouillon(DEBUT, null, List.of(
                 ecriture("Décaissement", "4711000", "5711000", tirage, "MONTANT"),
-                new DefinitionSaisie("Commissions partagées", List.of(
+                new DefinitionSaisie("Commissions partagées", null, List.of(
                         new MouvementSaisi("6311000", Sens.D, commissions.getId(), "MONTANT", "XOF"),
                         new MouvementSaisi("4011000", Sens.C, commissions.getId(), "MONTANT * 0.5", "XOF"),
                         new MouvementSaisi("4012000", Sens.C, commissions.getId(), "MONTANT * 0.5", "XOF")))));
@@ -99,18 +158,27 @@ class ParcoursModeleLeadTest {
 
     @Test
     void desequilibre_refuse_des_la_saisie() {
-        assertThatThrownBy(() -> brouillon(DEBUT, null, List.of(new DefinitionSaisie("Faux", List.of(
+        assertThatThrownBy(() -> brouillon(DEBUT, null, List.of(new DefinitionSaisie("Faux", null, List.of(
                 new MouvementSaisi("4711000", Sens.D, tirage.getId(), "MONTANT", "XOF"),
                 new MouvementSaisi("5711000", Sens.C, commissions.getId(), "MONTANT", "XOF"))))))
                 .isInstanceOf(MoteurException.class).hasFieldOrPropertyWithValue("code", "ECRITURE_DESEQUILIBREE");
     }
 
     @Test
-    void source_d_un_autre_evenement_refusee() {
-        Evenement autre = p.creerEvenement(dec.getIdTypeEvenement(), "AUTRE_T", "Autre", null);
-        SourceValeur etrangere = p.creerSource(autre.getId(), "X", "Montant X", null);
-        assertThatThrownBy(() -> brouillon(DEBUT, null, List.of(ecriture("E", "1", "2", etrangere, "MONTANT"))))
-                .isInstanceOf(MoteurException.class).hasFieldOrPropertyWithValue("code", "SOURCE_AUTRE_EVENEMENT");
+    void une_source_du_catalogue_sert_a_plusieurs_evenements() {
+        Evenement remb = p.creerEvenement(dec.getIdRubrique(), "REMB_T", "Remboursement", null);
+        EvenementVersion v = p.creerVersion(new VersionDto(remb.getId(), DEBUT, null, null, "gestionnaire",
+                List.of(ecriture("Commission de remboursement", "6311000", "4011000", commissions, "MONTANT"))));
+        assertThat(v.getDefinitions().getFirst().getMouvements().getFirst().getIdSourceValeur()).isEqualTo(commissions.getId());
+        assertThatThrownBy(() -> p.creerSource("COMMISSIONS", "Doublon", null))
+                .isInstanceOf(MoteurException.class).hasFieldOrPropertyWithValue("code", "DEJA_EXISTANT");
+    }
+
+    @Test
+    void source_inactive_refusee_dans_une_version() {
+        p.statutSource(commissions.getId(), com.dmplus.moteurcomptable.parametrage.entity.StatutReferentiel.INACTIF);
+        assertThatThrownBy(() -> brouillon(DEBUT, null, List.of(ecriture("E", "6311000", "4011000", commissions, "MONTANT"))))
+                .isInstanceOf(MoteurException.class).hasFieldOrPropertyWithValue("code", "SOURCE_INACTIVE");
     }
 
     @Test
@@ -231,7 +299,7 @@ class ParcoursModeleLeadTest {
     }
 
     private static DefinitionSaisie ecriture(String lib, String debit, String credit, SourceValeur s, String formule) {
-        return new DefinitionSaisie(lib, List.of(
+        return new DefinitionSaisie(lib, null, List.of(
                 new MouvementSaisi(debit, Sens.D, s.getId(), formule, "XOF"),
                 new MouvementSaisi(credit, Sens.C, s.getId(), formule, "XOF")));
     }

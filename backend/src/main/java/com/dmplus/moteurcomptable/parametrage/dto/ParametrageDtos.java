@@ -12,15 +12,19 @@ public final class ParametrageDtos {
     private ParametrageDtos() {
     }
 
-    public record TypeEvenementDto(String code, String libelle, String description) {}
-    public record EvenementDto(Long idTypeEvenement, String code, String libelle, String description) {}
-    public record SourceValeurDto(Long idEvenement, String code, String libelle, String description) {}
+    /** idParent vide : rubrique de premier niveau. idJournaux : les journaux où la rubrique apparaît. */
+    public record RubriqueDto(Long idParent, String code, String libelle, String description, List<Long> idJournaux) {}
+    public record JournauxDto(List<Long> idJournaux) {}
+    public record EvenementDto(Long idRubrique, String code, String libelle, String description) {}
+    public record CompteDto(String numero, String libelle) {}
+    public record JournalDto(String code, String libelle) {}
+    public record SourceValeurDto(String code, String libelle, String description) {}
     public record StatutDto(StatutReferentiel statut) {}
 
     /** Une version saisie : ses dates et ses écritures, chacune avec ses mouvements. */
     public record VersionDto(Long idEvenement, LocalDate dateDebutValidite, LocalDate dateFinValidite,
                              String commentaire, String utilisateur, List<DefinitionSaisie> definitions) {}
-    public record DefinitionSaisie(String libelle, List<MouvementSaisi> mouvements) {}
+    public record DefinitionSaisie(String libelle, Long idJournal, List<MouvementSaisi> mouvements) {}
     public record MouvementSaisi(String compteGeneral, Sens sens, Long idSourceValeur, String formule, String codeDevise) {}
 
     /** Une étape du circuit : TRANSMETTRE, VERIFIER, REJETER, ACTIVER, EXPIRER, DESACTIVER, REMETTRE_EN_BROUILLON. */
