@@ -20,7 +20,8 @@ import java.util.Set;
 /**
  * Une rubrique (ex-« type d'événement », décision du lead du 06/12/2026). Elle peut avoir des sous-rubriques :
  * Valeur d'acquisition → Valeur d'acquisition d'obligations → Obligations d'État. Seul le dernier niveau porte des
- * événements, donc du paramétrage. Une rubrique peut apparaître dans plusieurs journaux.
+ * événements, donc du paramétrage. Une rubrique peut apparaître dans plusieurs journaux et porter plusieurs comptes ;
+ * ses sous-rubriques en héritent.
  */
 @Entity
 @Table(name = "mc_rubrique")
@@ -49,6 +50,11 @@ public class Rubrique {
     @Column(name = "id_journal", nullable = false)
     private Set<Long> idJournaux = new LinkedHashSet<>();
 
+    @ElementCollection(fetch = FetchType.EAGER)
+    @CollectionTable(name = "mc_rubrique_compte", joinColumns = @JoinColumn(name = "id_rubrique"))
+    @Column(name = "id_compte", nullable = false)
+    private Set<Long> idComptes = new LinkedHashSet<>();
+
     protected Rubrique() {
     }
 
@@ -66,6 +72,11 @@ public class Rubrique {
         idJournaux.addAll(ids);
     }
 
+    public void remplacerComptes(Set<Long> ids) {
+        idComptes.clear();
+        idComptes.addAll(ids);
+    }
+
     public Long getId() { return id; }
     public Long getIdParent() { return idParent; }
     public String getCode() { return code; }
@@ -74,4 +85,5 @@ public class Rubrique {
     public StatutReferentiel getStatut() { return statut; }
     public OffsetDateTime getDateCreation() { return dateCreation; }
     public Set<Long> getIdJournaux() { return idJournaux; }
+    public Set<Long> getIdComptes() { return idComptes; }
 }

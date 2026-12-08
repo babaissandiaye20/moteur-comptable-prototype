@@ -15,11 +15,11 @@
 </header>
 <main class="doc" style="margin:0 auto">
 <h1>Les tables du moteur comptable</h1>
-<p>Le moteur comptable repose sur 12 tables, toutes préfixées <code>mc_</code>. Les tables de paramétrage décrivent les écritures à produire : rubriques, événements, versions, comptes, journaux. Le moteur lit ce paramétrage et range ce qu’il génère dans deux tables, l’en-tête et les lignes.</p>
+<p>Le moteur comptable repose sur 13 tables, toutes préfixées <code>mc_</code>. Les tables de paramétrage décrivent les écritures à produire : rubriques, événements, versions, comptes, journaux. Le moteur lit ce paramétrage et range ce qu’il génère dans deux tables, l’en-tête et les lignes.</p>
 <ul class="sommaire"><li><a href="#parametrage">A. Paramétrage</a> (dont <a href="#rubriques">rubriques</a>, comptes, journaux)</li><li><a href="#ecritures">B. Écritures</a></li><li><a href="#controles">C. Contrôles faits par le moteur</a></li></ul>
-<figure><img src="tables.svg?v=2" alt="Schéma des 12 tables du moteur et de leurs liens"></figure>
+<figure><img src="tables.svg?v=3" alt="Schéma des 13 tables du moteur et de leurs liens"></figure>
 <p>Chaîne : rubrique (sur plusieurs niveaux) → événement → version datée → définition d’écriture → mouvements → écriture générée.</p>
-<p>Flyway crée la base au démarrage, un script après l’autre. <code>V1</code> pose les tables, les contraintes CHECK, l’exclusion GiST qui interdit deux versions actives sur la même période et la vue <code>v_mc_controle_equilibre</code>. <code>V3</code> rend les sources de valeur communes à tous les événements. <code>V4</code> ajoute les rubriques sur plusieurs niveaux, les comptes et les journaux. Hibernate ne crée aucune table : au démarrage, il vérifie que le code Java colle au schéma.</p>
+<p>Flyway crée la base au démarrage, un script après l’autre. <code>V1</code> pose les tables, les contraintes CHECK, l’exclusion GiST qui interdit deux versions actives sur la même période et la vue <code>v_mc_controle_equilibre</code>. <code>V3</code> rend les sources de valeur communes à tous les événements. <code>V4</code> ajoute les rubriques sur plusieurs niveaux, les comptes et les journaux. <code>V5</code> relie les comptes aux rubriques. Hibernate ne crée aucune table : au démarrage, il vérifie que le code Java colle au schéma.</p>
 <p>La table <code>retour</code> sert aux tests, pas à la comptabilité : elle garde la grille que remplissent les testeurs (menu « Donner vos retours »).</p>
 <h2 id="parametrage">A. Paramétrage (package <code>parametrage</code>)</h2>
 <h3 id="rubriques"><code>mc_rubrique</code> : le classement des événements, sur plusieurs niveaux</h3>
@@ -31,7 +31,9 @@
 <p>Lien plusieurs à plusieurs : un journal sert à plusieurs rubriques, une rubrique peut apparaître dans plusieurs journaux. Une sous-rubrique hérite des journaux de ses parents.</p>
 <h3><code>mc_compte</code> : le référentiel des comptes</h3>
 <table><thead><tr><th>Colonne</th><th>Pourquoi</th></tr></thead><tbody><tr><td><code>numero</code></td><td>Unique. Ex. 2745. C’est ce que la ligne de version référence</td></tr><tr><td><code>libelle</code></td><td>Ex. « Titres souverains »</td></tr><tr><td><code>statut</code></td><td>Un compte inactif ne peut plus être choisi dans une version</td></tr></tbody></table>
-<p>Chaque ligne de version choisit son compte dans ce référentiel. Aucune règle n’attache encore un compte à une rubrique : on y reviendra avec la classe d’actifs et la catégorie CIMA.</p>
+<h3><code>mc_rubrique_compte</code> : quels comptes pour quelle rubrique</h3>
+<p>Lien plusieurs à plusieurs : une rubrique porte plusieurs comptes, un compte sert à plusieurs rubriques. Une sous-rubrique reçoit les comptes de ses parents et peut en ajouter. Une ligne de version ne propose que les comptes de la rubrique de son événement et de ses parents. Si aucun compte n’est rattaché dans la chaîne, tous les comptes restent permis.</p>
+<p>L’arbre remplace la clé rubrique × classe d’actifs × catégorie CIMA : <i>Valeur d’acquisition › Obligations › État souverain</i> joue le rôle de <code>R01|Obligations|État souverain</code>, et le niveau parent celui de « Toutes ».</p>
 <h3><code>mc_evenement</code> : le fait précis</h3>
 <table><thead><tr><th>Colonne</th><th>Pourquoi</th></tr></thead><tbody><tr><td><code>id_rubrique</code></td><td>Sa rubrique, obligatoirement du dernier niveau</td></tr><tr><td><code>code</code></td><td>Unique. Ex. DEC_TIR. C’est ce que l’application source envoie</td></tr><tr><td><code>libelle, description, statut</code></td><td>Comme le type</td></tr></tbody></table>
 <h3><code>mc_source_valeur</code> : le catalogue global des montants</h3>
@@ -55,7 +57,7 @@
 <ul>
 <li>Une version a au moins une écriture ; chaque écriture a au moins deux mouvements.</li>
 <li>Un événement ne se rattache qu’à une rubrique du dernier niveau.</li>
-<li>Chaque ligne prend un <b>compte actif du référentiel</b> ; chaque écriture prend un journal de sa rubrique (ou d’une rubrique parente).</li>
+<li>Chaque ligne prend un <b>compte actif du référentiel</b>, rattaché à la rubrique de l’événement (ou à un parent) dès qu’un compte y est rattaché ; chaque écriture prend un journal de sa rubrique (ou d’une rubrique parente).</li>
 <li>Une ligne prend une source <b>active du catalogue</b> (un seul catalogue pour tous les événements).</li>
 <li>Équilibre garanti dès la saisie : pour chaque source et chaque devise, le débit et le crédit prennent la même part.</li>
 <li>Une seule version active à une date donnée ; activer une version qui chevauche une autre est refusé.</li>

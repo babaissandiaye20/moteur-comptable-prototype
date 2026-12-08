@@ -73,7 +73,7 @@ public class ParametrageService {
     // ---------- Référentiels ----------
 
     public Rubrique creerRubrique(String code, String libelle, String description) {
-        return creerRubrique(null, code, libelle, description, null);
+        return creerRubrique(null, code, libelle, description, null, null);
     }
 
     /**
@@ -81,6 +81,11 @@ public class ParametrageService {
      * Les événements restent au dernier niveau : si le parent en porte, ils descendent dans la nouvelle sous-rubrique.
      */
     public Rubrique creerRubrique(Long idParent, String code, String libelle, String description, List<Long> idJournaux) {
+        return creerRubrique(idParent, code, libelle, description, idJournaux, null);
+    }
+
+    public Rubrique creerRubrique(Long idParent, String code, String libelle, String description, List<Long> idJournaux,
+                                  List<Long> idComptes) {
         if (idParent != null) {
             Rubrique parent = rubrique(idParent);
             if (parent.getStatut() != StatutReferentiel.ACTIF) {
@@ -93,6 +98,7 @@ public class ParametrageService {
         }
         Rubrique r = new Rubrique(idParent, c, libelle(libelle), texte(description));
         r.remplacerJournaux(journauxActifs(idJournaux));
+        r.remplacerComptes(comptesActifs(idComptes));
         r = rubriques.save(r);
         if (idParent != null) {
             // Les journaux du parent restent valables pour ces événements : la sous-rubrique en hérite.
@@ -107,6 +113,16 @@ public class ParametrageService {
     public Rubrique journauxRubrique(Long id, List<Long> idJournaux) {
         Rubrique r = rubrique(id);
         r.remplacerJournaux(journauxActifs(idJournaux));
+        return r;
+    }
+
+    /**
+     * Les comptes de la rubrique. Ses sous-rubriques en héritent ; une ligne de version ne peut prendre que les comptes
+     * de la rubrique de l'événement et de ses parents (tous les comptes si aucun n'est rattaché dans la chaîne).
+     */
+    public Rubrique comptesRubrique(Long id, List<Long> idComptes) {
+        Rubrique r = rubrique(id);
+        r.remplacerComptes(comptesActifs(idComptes));
         return r;
     }
 
@@ -376,6 +392,7 @@ public class ParametrageService {
         if (v.getDefinitions().isEmpty()) {
             throw new MoteurException("VERSION_INCOMPLETE", "La version n'a aucune écriture");
         }
+        Set<Long> permis = comptesDeLaChaine(e.getIdRubrique());
         for (DefinitionEcriture d : v.getDefinitions()) {
             if (d.getMouvements().size() < 2) {
                 throw new MoteurException("ECRITURE_INCOMPLETE", "« " + d.getLibelle() + " » : il faut au moins deux mouvements");
@@ -387,6 +404,10 @@ public class ParametrageService {
                                 + " n'existe pas dans le référentiel des comptes"));
                 if (compte.getStatut() != StatutReferentiel.ACTIF) {
                     throw new MoteurException("COMPTE_INACTIF", "Le compte " + compte.getNumero() + " est inactif");
+                }
+                if (!permis.isEmpty() && !permis.contains(compte.getId())) {
+                    throw new MoteurException("COMPTE_HORS_RUBRIQUE", "« " + d.getLibelle() + " », ligne " + m.getNumeroLigne()
+                            + " : le compte " + compte.getNumero() + " n'est pas rattaché à la rubrique de l'événement " + e.getCode());
                 }
                 SourceValeur s = sources.findById(m.getIdSourceValeur() == null ? -1 : m.getIdSourceValeur())
                         .orElseThrow(() -> new MoteurException("SOURCE_INCONNUE",
@@ -439,6 +460,30 @@ public class ParametrageService {
         }
         throw new MoteurException("JOURNAL_HORS_RUBRIQUE", "« " + ou + " » : le journal " + j.getCode()
                 + " n'est pas rattaché à la rubrique de l'événement " + e.getCode());
+    }
+
+    /** Les comptes rattachés à la rubrique et à ses parents ; vide si aucun : tous les comptes sont alors permis. */
+    private Set<Long> comptesDeLaChaine(Long idRubrique) {
+        Set<Long> res = new HashSet<>(), vus = new HashSet<>();
+        for (Long id = idRubrique; id != null && vus.add(id); ) {
+            Rubrique r = rubrique(id);
+            res.addAll(r.getIdComptes());
+            id = r.getIdParent();
+        }
+        return res;
+    }
+
+    private Set<Long> comptesActifs(List<Long> ids) {
+        Set<Long> res = new LinkedHashSet<>();
+        for (Long id : ids == null ? List.<Long>of() : ids) {
+            Compte c = comptes.findById(id == null ? -1 : id)
+                    .orElseThrow(() -> new MoteurException("COMPTE_INCONNU", "Compte " + id + " introuvable"));
+            if (c.getStatut() != StatutReferentiel.ACTIF) {
+                throw new MoteurException("COMPTE_INACTIF", "Le compte " + c.getNumero() + " est inactif");
+            }
+            res.add(c.getId());
+        }
+        return res;
     }
 
     private Set<Long> journauxActifs(List<Long> ids) {

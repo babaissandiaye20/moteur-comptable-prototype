@@ -25,6 +25,7 @@ public class GrilleDeDepart implements ApplicationRunner {
             new String[]{"Rubriques", "Rubriques", "Désactiver une rubrique : on ne peut plus lui rattacher de nouvel événement"},
             new String[]{"Journaux", "Journaux, puis Rubriques › Journaux", "Créer JPL, JRV… et les rattacher à une ou plusieurs rubriques"},
             new String[]{"Comptes", "Comptes", "Créer les comptes ; une version ne propose que les comptes actifs du référentiel"},
+            new String[]{"Comptes", "Rubriques › Actions › Comptes", "Rattacher des comptes à une rubrique : la version ne propose plus que ceux-là (hérités par les sous-rubriques)"},
             new String[]{"Événements", "Évènements & schémas › ＋ Évènement", "Créer un événement : seules les rubriques du dernier niveau sont proposées"},
             new String[]{"Sources de valeur", "Sources de valeur", "Créer une source une fois (ex. TIRAGE) : elle sert à tous les événements"},
             new String[]{"Versions", "Évènements & schémas", "Chaque écriture choisit son journal parmi ceux de la rubrique (ou de ses parents)"},

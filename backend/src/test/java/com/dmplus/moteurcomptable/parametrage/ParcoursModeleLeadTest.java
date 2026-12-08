@@ -115,6 +115,33 @@ class ParcoursModeleLeadTest {
     }
 
     @Test
+    void comptes_rattaches_a_la_rubrique_et_herites_par_les_sous_rubriques() {
+        Long id4711 = idCompte("4711000"), id5711 = idCompte("5711000");
+        Rubrique va = p.creerRubrique(null, "VAL_ACQ_C", "Valeur d'acquisition", null, null, List.of(id4711, id5711));
+        Rubrique etat = p.creerRubrique(va.getId(), "VAL_ACQ_C_ETAT", "Obligations d'État", null, null, null);
+        Evenement acq = p.creerEvenement(etat.getId(), "ACQ_C", "Acquisition", null);
+
+        // Compte hérité du parent : accepté. Compte non rattaché : refusé.
+        p.creerVersion(new VersionDto(acq.getId(), DEBUT, null, null, "g",
+                List.of(ecriture("E", "4711000", "5711000", tirage, "MONTANT"))));
+        assertThatThrownBy(() -> p.creerVersion(new VersionDto(acq.getId(), DEBUT, null, null, "g",
+                List.of(ecriture("E", "4711000", "5721000", tirage, "MONTANT")))))
+                .isInstanceOf(MoteurException.class).hasFieldOrPropertyWithValue("code", "COMPTE_HORS_RUBRIQUE");
+
+        // Un niveau plus bas peut ajouter un compte.
+        p.comptesRubrique(etat.getId(), List.of(idCompte("5721000")));
+        p.creerVersion(new VersionDto(acq.getId(), LocalDate.of(2027, 1, 1), null, null, "g",
+                List.of(ecriture("E", "4711000", "5721000", tirage, "MONTANT"))));
+
+        // Rubrique sans aucun compte dans la chaîne : tous les comptes restent permis.
+        brouillon(DEBUT, null, List.of(ecriture("E", "6311000", "4011000", commissions, "MONTANT")));
+    }
+
+    private Long idCompte(String numero) {
+        return p.tout().comptes().stream().filter(c -> c.getNumero().equals(numero)).findFirst().orElseThrow().getId();
+    }
+
+    @Test
     void circuit_complet_puis_generation() {
         EvenementVersion v = brouillon(DEBUT, null, List.of(ecriture("Décaissement", "4711000", "5711000", tirage, "MONTANT")));
         assertThat(v.getStatut()).isEqualTo(StatutVersion.BROUILLON);

@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Moteur comptable · prototype</title>
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="styles.css?v=lead18">
+  <link rel="stylesheet" href="styles.css?v=lead19">
 </head>
 <body>
 <div class="app">
@@ -73,16 +73,16 @@
       <div class="hint lexique">Une <b>rubrique</b> classe les évènements, sur plusieurs niveaux si besoin : <i>Valeur d’acquisition › Valeur d’acquisition d’obligations › Obligations d’État</i>. <b>Pas de limite de niveaux. Seul le dernier niveau reçoit des évènements</b> et sert au paramétrage. Une rubrique peut apparaître dans plusieurs <b>journaux</b>.</div>
       <div class="toolbar"><span></span><button type="button" class="btn primary" id="b-nouvelle-rubrique">＋ Ajouter une rubrique</button></div>
       <div class="panel"><div class="panel-head between"><span>Arbre des rubriques</span><span class="row-actions"><button type="button" class="btn link" id="r-tout-ouvrir">Tout déplier</button><button type="button" class="btn link" id="r-tout-fermer">Tout replier</button></span></div>
-        <div class="table-scroll"><table><thead><tr><th>Code</th><th>Libellé</th><th>Niveau</th><th>Journaux</th><th>Évènements</th><th>Statut</th><th>Actions</th></tr></thead><tbody id="t-rubriques"></tbody></table></div>
+        <div class="table-scroll"><table><thead><tr><th>Code</th><th>Libellé</th><th>Niveau</th><th>Journaux</th><th>Comptes</th><th>Évènements</th><th>Statut</th><th>Actions</th></tr></thead><tbody id="t-rubriques"></tbody></table></div>
       </div>
     </section>
 
     <!-- =================== COMPTES (référentiel) =================== -->
     <section id="comptes" class="page" hidden>
-      <div class="hint lexique">Le <b>référentiel des comptes</b>. Chaque ligne d’une version choisit son compte dans cette liste (choix libre, pas de mapping imposé). Un compte n’est jamais supprimé : on le désactive.</div>
+      <div class="hint lexique">Le <b>référentiel des comptes</b>. On rattache les comptes aux <b>rubriques</b> (menu « Rubriques » › Actions › Comptes) ; une version ne propose alors que les comptes de la rubrique de son évènement. Un compte n’est jamais supprimé : on le désactive.</div>
       <div class="toolbar"><span></span><button type="button" class="btn primary" id="b-nouveau-compte">＋ Ajouter un compte</button></div>
       <div class="panel"><div class="panel-head"><span>Référentiel des comptes</span></div>
-        <div class="table-scroll"><table><thead><tr><th>Numéro</th><th>Libellé</th><th>Utilisé par</th><th>Statut</th><th>Actions</th></tr></thead><tbody id="t-comptes"></tbody></table></div>
+        <div class="table-scroll"><table><thead><tr><th>Numéro</th><th>Libellé</th><th>Rubriques</th><th>Utilisé par</th><th>Statut</th><th>Actions</th></tr></thead><tbody id="t-comptes"></tbody></table></div>
       </div>
     </section>
 
@@ -222,7 +222,7 @@
   </div>
 </div>
 
-<script src="config.js?v=lead18"></script>
-<script src="app.js?v=lead18"></script>
+<script src="config.js?v=lead19"></script>
+<script src="app.js?v=lead19"></script>
 </body>
 </html>

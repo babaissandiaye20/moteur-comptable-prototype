@@ -13,7 +13,9 @@ public final class ParametrageDtos {
     }
 
     /** idParent vide : rubrique de premier niveau. idJournaux : les journaux où la rubrique apparaît. */
-    public record RubriqueDto(Long idParent, String code, String libelle, String description, List<Long> idJournaux) {}
+    public record RubriqueDto(Long idParent, String code, String libelle, String description, List<Long> idJournaux,
+                              List<Long> idComptes) {}
+    public record ComptesDto(List<Long> idComptes) {}
     public record JournauxDto(List<Long> idJournaux) {}
     public record EvenementDto(Long idRubrique, String code, String libelle, String description) {}
     public record CompteDto(String numero, String libelle) {}

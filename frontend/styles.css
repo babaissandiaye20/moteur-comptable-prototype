@@ -328,3 +328,4 @@ tr.sous-ligne td { background: rgba(160, 110, 40, .035); }
 .row-actions.nowrap { flex-wrap: nowrap; }
 label.case.herite { background: var(--creme); cursor: default; color: var(--muted); }
 .journaux { display: inline-flex; flex-wrap: wrap; gap: 4px 8px; }
+.cases.defile { max-height: 46vh; overflow-y: auto; padding-right: 4px; margin-top: 8px; }

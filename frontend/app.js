@@ -219,6 +219,14 @@ function celluleJournaux(r) {
     ...herites.map(([j, de]) => el("span", { class: "muted", title: `Hérité de ${de.code}` }, `${journalDe(j)?.code ?? "?"} (hérité de ${de.code})`)));
 }
 
+function celluleComptes(r) {
+  const propres = r.idComptes.length, herites = [...comptesHerites(r.idParent).keys()].filter((c) => !r.idComptes.includes(c)).length;
+  if (!propres && !herites) return el("span", { class: "muted", title: "Aucun compte rattaché : tous les comptes sont permis" }, "tous");
+  const noms = [...r.idComptes, ...comptesHerites(r.idParent).keys()].map((id) => param.comptes.find((c) => c.id === id)?.numero).filter(Boolean).join(", ");
+  return el("span", { title: noms }, propres ? el("b", {}, `${propres}`) : "", propres && herites ? " + " : "",
+    herites ? el("span", { class: "muted" }, `${herites} hérité${herites > 1 ? "s" : ""}`) : "");
+}
+
 function afficherRubriques() {
   const visible = (r) => { for (let p = rubDe(r.idParent); p; p = rubDe(p.idParent)) if (!rubOuvertes.has(p.id)) return false; return true; };
   remplirCorps("t-rubriques", arbreRubriques().filter(([r]) => visible(r)).map(([r, n]) => {
@@ -232,27 +240,31 @@ function afficherRubriques() {
       r.libelle,
       finale ? el("span", { class: "statut ACTIF" }, "Dernier niveau") : el("span", { class: "muted" }, `${nbEnfants} sous-rubrique${nbEnfants > 1 ? "s" : ""}`),
       celluleJournaux(r),
+      celluleComptes(r),
       finale ? String(evts.length) : el("span", { class: "muted" }, "—"),
       statut(r.statut),
       // L'ajout reste visible sur la ligne ; le reste passe dans le menu.
       el("div", { class: "row-actions nowrap" },
         bouton("＋ Sous-rubrique", () => { rubOuvertes.add(r.id); ajouterRubrique(r); }, "tiny"),
         menuActions([
+          bouton("Comptes de la rubrique", () => choisirComptes(r), "menu-item"),
           bouton("Journaux de la rubrique", () => choisirJournaux(r), "menu-item"),
           basculer(`/api/parametrage/rubriques/${r.id}/statut`, r, `Rubrique ${r.code}`)])));
     if (n) tr.classList.add("sous-ligne");
     return tr;
-  }), 7, "Aucune rubrique. Ajoutez la première avec le bouton ci-dessus.");
+  }), 8, "Aucune rubrique. Ajoutez la première avec le bouton ci-dessus.");
 }
 
 function afficherComptes() {
   const utilise = (n) => param.versions.filter((v) => v.definitions.some((d) => d.mouvements.some((m) => m.compteGeneral === n)));
   remplirCorps("t-comptes", param.comptes.map((c) => {
     const vv = utilise(c.numero);
+    const rr = param.rubriques.filter((r) => r.idComptes.includes(c.id));
     return ligne(el("b", {}, c.numero), c.libelle,
+      rr.length ? rr.map((r) => r.code).join(", ") : el("span", { class: "muted" }, "aucune"),
       vv.length ? vv.map((v) => `${evtDe(v.idEvenement)?.code} v${v.numeroVersion}`).join(", ") : el("span", { class: "muted" }, "aucune version"),
       statut(c.statut), basculer(`/api/parametrage/comptes/${c.id}/statut`, c, `Compte ${c.numero}`));
-  }), 5, "Aucun compte. Ajoutez les comptes que les versions pourront utiliser.");
+  }), 6, "Aucun compte. Ajoutez les comptes que les versions pourront utiliser.");
 }
 
 function afficherJournaux() {
@@ -292,7 +304,6 @@ const fermerFormulaire = () => { $("#tiroir-form").hidden = true; };
 $("#fermer-form").onclick = fermerFormulaire;
 $("#tiroir-form").onclick = (ev) => { if (ev.target.id === "tiroir-form") fermerFormulaire(); };
 
-// Cases à cocher des journaux actifs ; renvoie [éléments, () => ids cochés].
 // Journaux reçus des rubriques parentes : id du journal → rubrique la plus proche qui le porte.
 function journauxHerites(idParent) {
   const res = new Map(), vus = new Set();
@@ -301,6 +312,57 @@ function journauxHerites(idParent) {
     p.idJournaux.forEach((j) => { if (!res.has(j)) res.set(j, p); });
   }
   return res;
+}
+
+// Comptes reçus des rubriques parentes : id du compte → rubrique la plus proche qui le porte.
+function comptesHerites(idParent) {
+  const res = new Map(), vus = new Set();
+  for (let p = rubDe(idParent); p && !vus.has(p.id); p = rubDe(p.idParent)) {
+    vus.add(p.id);
+    p.idComptes.forEach((c) => { if (!res.has(c)) res.set(c, p); });
+  }
+  return res;
+}
+// Comptes permis pour un évènement : ceux de sa rubrique et de ses parents ; tous si aucun n'est rattaché.
+function comptesPermis(idRubrique) {
+  const r = rubDe(idRubrique);
+  const ids = new Set([...(r?.idComptes ?? []), ...comptesHerites(r?.idParent).keys()]);
+  const actifs = param.comptes.filter((c) => c.statut === "ACTIF");
+  return ids.size ? actifs.filter((c) => ids.has(c.id)) : actifs;
+}
+
+// Cases à cocher des comptes actifs, avec recherche (la liste peut être longue).
+function casesComptes(coches, herites) {
+  const actifs = param.comptes.filter((c) => c.statut === "ACTIF");
+  if (!actifs.length) return [[el("small", { class: "muted" }, "Aucun compte actif : créez-les dans le menu « Comptes ».")], () => []];
+  const cases = actifs.map((c) => {
+    const de = herites.get(c.id);
+    const input = el("input", { type: "checkbox", checked: de ? true : coches.includes(c.id), disabled: !!de });
+    const label = el("label", { class: "case" + (de ? " herite" : "") }, input, ` ${c.numero} — ${c.libelle}`,
+      de ? el("span", { class: "muted" }, ` · hérité de ${de.code}`) : "");
+    return [c, input, de, label];
+  });
+  const filtre = el("input", { type: "search", placeholder: "Rechercher un compte (numéro ou libellé)", "aria-label": "Rechercher un compte",
+    oninput: () => { const q = filtre.value.toLowerCase(); cases.forEach(([c, , , l]) => { l.hidden = q && !`${c.numero} ${c.libelle}`.toLowerCase().includes(q); }); } });
+  return [[filtre, el("div", { class: "cases defile" }, cases.map(([, , , l]) => l))],
+    () => cases.filter(([, i, de]) => i.checked && !de).map(([c]) => c.id)];
+}
+
+function choisirComptes(r) {
+  const [elements, coches] = casesComptes(r.idComptes, comptesHerites(r.idParent));
+  const form = el("form", {}, ...elements,
+    el("div", { class: "toolbar", style: "justify-content:flex-end" }, bouton("Annuler", fermerFormulaire), el("button", { class: "btn primary" }, "Enregistrer")));
+  form.onsubmit = async (ev) => {
+    ev.preventDefault();
+    try {
+      await api(`/api/parametrage/rubriques/${r.id}/comptes`, { method: "PUT", body: JSON.stringify({ idComptes: coches() }) });
+      message(`Comptes de ${r.code} enregistrés.`); fermerFormulaire(); await chargerParametrage();
+    } catch (e) { message(e.message, false); }
+  };
+  $("#tf-titre").textContent = `Comptes · ${r.code}`;
+  $("#tf-aide").replaceChildren("Les lignes des versions de cette rubrique ne proposeront que ces comptes. Les sous-rubriques les reçoivent (grisés quand ils viennent d’un parent) et peuvent en ajouter. Sans aucun compte rattaché dans la chaîne, tous les comptes restent permis.");
+  $("#tf-corps").replaceChildren(form);
+  $("#tiroir-form").hidden = false;
 }
 
 // Cases à cocher des journaux actifs. Un journal hérité apparaît coché et grisé : il vient du parent.
@@ -684,7 +746,7 @@ function editeur() {
   const e = evtDe(vEvt);
   const sources = sourcesActives();
   // Comptes du référentiel (choix libre, décision du lead) ; un compte déjà présent mais inactif reste affiché.
-  const comptes = param.comptes.filter((c) => c.statut === "ACTIF").map((c) => [c.numero, `${c.numero} — ${c.libelle}`]);
+  const comptes = comptesPermis(e.idRubrique).map((c) => [c.numero, `${c.numero} — ${c.libelle}`]);
   const journaux = journauxDeRubrique(e.idRubrique);
   const redessiner = () => afficherVersions();
   const champ = (obj, cle, attrs) => {

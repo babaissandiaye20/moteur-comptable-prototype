@@ -6,6 +6,7 @@ import com.dmplus.moteurcomptable.parametrage.dto.ParametrageDtos.StatutDto;
 import com.dmplus.moteurcomptable.parametrage.dto.ParametrageDtos.DateFinDto;
 import com.dmplus.moteurcomptable.parametrage.dto.ParametrageDtos.TransitionDto;
 import com.dmplus.moteurcomptable.parametrage.dto.ParametrageDtos.CompteDto;
+import com.dmplus.moteurcomptable.parametrage.dto.ParametrageDtos.ComptesDto;
 import com.dmplus.moteurcomptable.parametrage.dto.ParametrageDtos.JournalDto;
 import com.dmplus.moteurcomptable.parametrage.dto.ParametrageDtos.JournauxDto;
 import com.dmplus.moteurcomptable.parametrage.dto.ParametrageDtos.RubriqueDto;
@@ -50,7 +51,7 @@ public class ParametrageController {
     @PostMapping("/rubriques")
     @ResponseStatus(HttpStatus.CREATED)
     public Rubrique creerRubrique(@RequestBody RubriqueDto d) {
-        return service.creerRubrique(d.idParent(), d.code(), d.libelle(), d.description(), d.idJournaux());
+        return service.creerRubrique(d.idParent(), d.code(), d.libelle(), d.description(), d.idJournaux(), d.idComptes());
     }
 
     @PutMapping("/rubriques/{id}/statut")
@@ -61,6 +62,11 @@ public class ParametrageController {
     @PutMapping("/rubriques/{id}/journaux")
     public Rubrique journauxRubrique(@PathVariable Long id, @RequestBody JournauxDto d) {
         return service.journauxRubrique(id, d.idJournaux());
+    }
+
+    @PutMapping("/rubriques/{id}/comptes")
+    public Rubrique comptesRubrique(@PathVariable Long id, @RequestBody ComptesDto d) {
+        return service.comptesRubrique(id, d.idComptes());
     }
 
     @PostMapping("/comptes")

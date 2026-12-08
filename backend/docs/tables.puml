@@ -26,6 +26,10 @@ package "Paramétrage" #f6f7fa {
     * id_rubrique <<FK>>
     * id_journal <<FK>>
   }
+  class mc_rubrique_compte {
+    * id_rubrique <<FK>>
+    * id_compte <<FK>>
+  }
   class mc_compte {
     * id_compte <<PK>>
     numero <<unique>>
@@ -99,6 +103,8 @@ mc_rubrique ||--o{ mc_rubrique_journal
 mc_journal ||--o{ mc_rubrique_journal
 mc_journal ||--o{ mc_definition_ecriture
 mc_compte ||--o{ mc_definition_mouvement
+mc_rubrique ||--o{ mc_rubrique_compte
+mc_compte ||--o{ mc_rubrique_compte
 mc_evenement ||--o{ mc_evenement_version
 mc_evenement_version ||--o{ mc_historique_validation
 mc_evenement_version ||--|{ mc_definition_ecriture
